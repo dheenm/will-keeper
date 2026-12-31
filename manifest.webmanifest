@@ -1,0 +1,10 @@
+{
+  "name": "Will Keeper",
+  "short_name": "Will Keeper",
+  "description": "Will Keeper sign-in test",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F6F8FA",
+  "theme_color": "#2F5D62"
+}

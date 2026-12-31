@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#2F5D62">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Will Keeper">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>Will Keeper · sign-in test</title>
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+  :root {
+    --bg: #F6F8FA;
+    --card: #FFFFFF;
+    --border: #E1E7EC;
+    --text: #1E2B33;
+    --muted: #6B7A86;
+    --primary: #2F5D62;
+    --on-primary: #FFFFFF;
+    --tint: #E3EEEC;
+    --ok-bg: #E2F1EC;   --ok-text: #2E6E5A;
+    --warn-bg: #FFF6E5; --warn-text: #7A5A12;
+    --err-bg: #F7E7E5;  --err-text: #9A4A3F;
+    --info-bg: #EEF2F5; --info-text: #4A5965;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #11181D; --card: #1A242B; --border: #2A3740; --text: #E6EDF1; --muted: #9AA9B4;
+      --primary: #6FB0B5; --on-primary: #0E1417; --tint: #1F3236;
+      --ok-bg: #173229;   --ok-text: #8FD3B8;
+      --warn-bg: #33290F; --warn-text: #F0D28A;
+      --err-bg: #3A1F1B;  --err-text: #F2A99D;
+      --info-bg: #222D34; --info-text: #B8C5CE;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    padding-block-start: max(20px, env(safe-area-inset-top));
+    padding-block-end: max(28px, env(safe-area-inset-bottom));
+    padding-inline: 16px;
+  }
+  main { max-inline-size: 520px; margin-inline: auto; }
+  header { text-align: center; margin-block-end: 18px; }
+  h1 { font-size: 26px; margin: 0; color: var(--primary); }
+  .sub { color: var(--muted); margin-block: 2px 0; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    margin-block-end: 14px;
+  }
+  .card h2 {
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: .05em;
+    color: var(--muted);
+    margin-block: 0 10px;
+  }
+  .row {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding-block: 6px;
+    border-block-end: 1px solid var(--border);
+  }
+  .row:last-child { border-block-end: 0; }
+  .row span:first-child { color: var(--muted); }
+  .row span:last-child { font-weight: 600; text-align: end; }
+  .status { border-radius: 10px; padding-block: 10px; padding-inline: 12px; margin-block-end: 12px; }
+  .status.info { background: var(--info-bg); color: var(--info-text); }
+  .status.ok   { background: var(--ok-bg);   color: var(--ok-text); }
+  .status.warn { background: var(--warn-bg); color: var(--warn-text); }
+  .status.err  { background: var(--err-bg);  color: var(--err-text); }
+  button {
+    font: inherit;
+    inline-size: 100%;
+    border-radius: 12px;
+    padding-block: 12px;
+    padding-inline: 16px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text);
+    cursor: pointer;
+  }
+  button.primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); font-weight: 600; }
+  button:disabled { opacity: .55; cursor: default; }
+  button + button { margin-block-start: 10px; }
+  pre {
+    white-space: pre-wrap;
+    word-break: break-word;
+    background: var(--tint);
+    border-radius: 10px;
+    padding: 12px;
+    margin-block: 0 12px;
+    font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .hint { color: var(--muted); font-size: 14px; margin-block: 8px 0; }
+  ol { margin: 0; padding-inline-start: 20px; }
+  li + li { margin-block-start: 6px; }
+  footer { color: var(--muted); font-size: 13px; text-align: center; margin-block-start: 6px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Will Keeper</h1>
+    <p class="sub">Sign-in test</p>
+  </header>
+
+  <noscript><p class="card">This test needs JavaScript switched on.</p></noscript>
+
+  <section class="card" aria-labelledby="h-device">
+    <h2 id="h-device">This device</h2>
+    <div class="row"><span>Device</span><span id="device">…</span></div>
+    <div class="row"><span>Opened from</span><span id="mode">…</span></div>
+  </section>
+
+  <section class="card" aria-labelledby="h-signin">
+    <h2 id="h-signin">Google sign-in</h2>
+    <div id="signin-status" class="status info" role="status">Loading…</div>
+    <button id="signin" class="primary" type="button" disabled>Sign in with Google</button>
+    <button id="signout" type="button" hidden>Sign out</button>
+  </section>
+
+  <section class="card" aria-labelledby="h-db">
+    <h2 id="h-db">Cloud database</h2>
+    <div id="db-status" class="status info" role="status">Checked automatically after you sign in.</div>
+  </section>
+
+  <section class="card" aria-labelledby="h-results">
+    <h2 id="h-results">Results</h2>
+    <pre id="results"></pre>
+    <button id="copy" type="button">Copy results</button>
+    <p id="copied" class="hint" role="status"></p>
+  </section>
+
+  <section class="card" aria-labelledby="h-how">
+    <h2 id="h-how">How to test</h2>
+    <ol>
+      <li><strong>iPhone, Safari:</strong> open this page and tap Sign in with Google.</li>
+      <li><strong>iPhone, home screen:</strong> in Safari tap Share, then Add to Home Screen. Open Will Keeper from the home screen and sign in again.</li>
+      <li><strong>Android:</strong> open this page in Chrome and sign in.</li>
+      <li><strong>Windows:</strong> open this page in Edge or Chrome and sign in.</li>
+    </ol>
+    <p class="hint">After each try, tap Copy results and paste them into your chat with Copilot. If it says you are already signed in, tap Sign out, then sign in again.</p>
+  </section>
+
+  <footer>Test page 1 · Signing in adds your Google name and email to the app's user list in Firebase. Nothing else is saved.</footer>
+</main>
+
+<script type="module">
+  const SDK_VERSION = "13.5.1";
+  const firebaseConfig = {
+    apiKey: "AIzaSyC34z-iIATt5agc4asYqG3tA2ZJ7Rcq6PU",
+    authDomain: "will-keeper-cd43b.firebaseapp.com",
+    projectId: "will-keeper-cd43b",
+    storageBucket: "will-keeper-cd43b.firebasestorage.app",
+    messagingSenderId: "372140920085",
+    appId: "1:372140920085:web:99bbed018421610acead1c"
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const state = {
+    device: "",
+    mode: "",
+    signin: "Not tried yet",
+    account: "",
+    database: "Not checked yet"
+  };
+
+  const FRIENDLY = {
+    "auth/popup-blocked": "The browser blocked the Google sign-in window. Allow pop-ups for this site and try again.",
+    "auth/popup-closed-by-user": "The Google sign-in window closed before sign-in finished.",
+    "auth/cancelled-popup-request": "A sign-in window was already open. Try once more.",
+    "auth/unauthorized-domain": "This website address is not on Firebase's allowed list.",
+    "auth/operation-not-supported-in-this-environment": "This browser mode does not support the Google sign-in window.",
+    "auth/web-storage-unsupported": "This browser mode blocks the storage that sign-in needs.",
+    "auth/network-request-failed": "Could not reach Google. Check the internet connection and try again.",
+    "auth/operation-not-allowed": "Google sign-in is not switched on in Firebase.",
+    "auth/invalid-api-key": "The app's Firebase settings are not valid.",
+    "auth/internal-error": "Google sign-in reported an internal error."
+  };
+
+  function detectDevice() {
+    const ua = navigator.userAgent || "";
+    const touchMac = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
+    let os = "Other device";
+    if (/iPhone/.test(ua)) os = "iPhone";
+    else if (/iPad/.test(ua) || touchMac) os = "iPad";
+    else if (/Android/.test(ua)) os = "Android";
+    else if (/Windows/.test(ua)) os = "Windows";
+    else if (/Macintosh/.test(ua)) os = "Mac";
+    let browser = "browser";
+    if (/EdgA?\/|EdgiOS\//.test(ua)) browser = "Edge";
+    else if (/SamsungBrowser\//.test(ua)) browser = "Samsung Internet";
+    else if (/CriOS\/|Chrome\//.test(ua)) browser = "Chrome";
+    else if (/FxiOS\/|Firefox\//.test(ua)) browser = "Firefox";
+    else if (/Safari\//.test(ua) || os === "iPhone" || os === "iPad") browser = "Safari";
+    const standalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+    state.device = os + " · " + browser;
+    state.mode = standalone ? "Home-screen app" : "Browser";
+    $("device").textContent = state.device;
+    $("mode").textContent = state.mode;
+  }
+
+  function setStatus(id, kind, text) {
+    const el = $(id);
+    el.className = "status " + kind;
+    el.textContent = text;
+  }
+
+  function resultsText() {
+    return [
+      "Will Keeper sign-in test (page 1)",
+      "Device: " + state.device,
+      "Opened from: " + state.mode,
+      "Sign-in: " + state.signin,
+      "Account: " + (state.account || "none"),
+      "Database: " + state.database,
+      "Time: " + new Date().toLocaleString()
+    ].join("\n");
+  }
+
+  function render() { $("results").textContent = resultsText(); }
+
+  $("copy").addEventListener("click", async () => {
+    const text = resultsText();
+    try {
+      await navigator.clipboard.writeText(text);
+      $("copied").textContent = "Copied. Paste it into your chat with Copilot.";
+    } catch (e) {
+      const range = document.createRange();
+      range.selectNodeContents($("results"));
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      $("copied").textContent = "Copying isn't allowed here. The text is selected: copy it, or take a screenshot.";
+    }
+  });
+
+  detectDevice();
+  render();
+
+  async function start() {
+    let appMod, authMod, fsMod;
+    try {
+      const base = "https://www.gstatic.com/firebasejs/" + SDK_VERSION + "/";
+      [appMod, authMod, fsMod] = await Promise.all([
+        import(base + "firebase-app.js"),
+        import(base + "firebase-auth.js"),
+        import(base + "firebase-firestore.js")
+      ]);
+    } catch (e) {
+      state.signin = "Library did not load";
+      setStatus("signin-status", "err", "Couldn't load Google's sign-in library. Check the internet connection and reload the page.");
+      render();
+      return;
+    }
+
+    const app = appMod.initializeApp(firebaseConfig);
+    const auth = authMod.getAuth(app);
+    const db = fsMod.getFirestore(app);
+    const provider = new authMod.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+    let signingIn = false;
+
+    async function checkDatabase() {
+      setStatus("db-status", "info", "Checking the cloud database…");
+      try {
+        await fsMod.getDoc(fsMod.doc(db, "healthcheck", "ping"));
+        state.database = "Answered but NOT locked";
+        setStatus("db-status", "warn", "The database answered but is not locked. Tell Copilot.");
+      } catch (e) {
+        const code = (e && e.code) || "unknown";
+        if (code === "permission-denied") {
+          state.database = "Reached, locked as expected";
+          setStatus("db-status", "ok", "Reached the cloud database in Doha. It is locked, as expected for now.");
+        } else {
+          state.database = "Not reached (" + code + ")";
+          setStatus("db-status", "err", "Couldn't reach the cloud database (" + code + ").");
+        }
+      }
+      render();
+    }
+
+    authMod.onAuthStateChanged(auth, (user) => {
+      if (user) {
+        state.account = (user.displayName || "No name") + " <" + (user.email || "no email") + ">";
+        if (!signingIn && state.signin === "Not tried yet") state.signin = "Remembered from an earlier sign-in";
+        setStatus("signin-status", "ok", "Signed in as " + (user.displayName || user.email || "you") + (user.email ? " (" + user.email + ")" : "") + ".");
+        $("signin").hidden = true;
+        $("signout").hidden = false;
+        checkDatabase();
+      } else {
+        state.account = "";
+        state.database = "Not checked yet";
+        $("signin").hidden = false;
+        $("signin").disabled = false;
+        $("signout").hidden = true;
+        if (state.signin === "Not tried yet") setStatus("signin-status", "info", "Ready. Tap Sign in with Google.");
+        setStatus("db-status", "info", "Checked automatically after you sign in.");
+      }
+      render();
+    });
+
+    $("signin").addEventListener("click", async () => {
+      signingIn = true;
+      $("signin").disabled = true;
+      setStatus("signin-status", "info", "Waiting for the Google sign-in window…");
+      const slow = setTimeout(() => {
+        state.signin = "No answer after 60 seconds";
+        setStatus("signin-status", "warn", "Still waiting. If the sign-in window closed or nothing happened, note what you saw and tell Copilot.");
+        render();
+      }, 60000);
+      try {
+        await authMod.signInWithPopup(auth, provider);
+        state.signin = "Worked (sign-in window)";
+      } catch (e) {
+        const code = (e && e.code) || "unknown";
+        state.signin = "Failed (" + code + ")";
+        setStatus("signin-status", "err", (FRIENDLY[code] || "Sign-in didn't work.") + " (" + code + ")");
+        $("signin").disabled = false;
+      } finally {
+        clearTimeout(slow);
+        signingIn = false;
+        render();
+      }
+    });
+
+    $("signout").addEventListener("click", async () => {
+      try {
+        await authMod.signOut(auth);
+        state.signin = "Signed out";
+        setStatus("signin-status", "info", "Signed out. Tap Sign in with Google to try again.");
+      } catch (e) {
+        setStatus("signin-status", "err", "Couldn't sign out (" + ((e && e.code) || "unknown") + ").");
+      }
+      render();
+    });
+  }
+
+  start();
+</script>
+</body>
+</html>
