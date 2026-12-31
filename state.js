@@ -1,5 +1,5 @@
-import { db, doc, getDoc, setDoc, collection, writeBatch, serverTimestamp } from './fb.js?v=3';
-import { dayKey } from './ui.js?v=3';
+import { db, doc, getDoc, setDoc, collection, writeBatch, serverTimestamp } from './fb.js?v=4';
+import { dayKey } from './ui.js?v=4';
 
 export const session = {
   user: null,
@@ -16,6 +16,10 @@ export const session = {
 
 // The app owner (Dheen). Must match isAdmin() in firestore.rules.
 export const ADMIN_UID = 'X235had9uTa2a9YU1jWU92hLY8g2';
+
+// Shown in the app; must equal the ?v= number in index.html and every import.
+export const APP_VERSION = 4;
+export const APP_DATE = '31 Dec 2026';
 
 export const PROFILE_DEFAULTS = { notifyMode: 'every', notifyComments: true, notifyAssigned: true };
 

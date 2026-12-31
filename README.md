@@ -18,7 +18,9 @@ Static files only (GitHub Pages, no build step). Firebase Auth (Google) + Cloud 
 | `firestore.rules` | Security rules (the real access control) |
 | `manifest.webmanifest` | Install-to-home-screen manifest |
 
-When you change any `.js`/`.css` file, bump the `?v=` number (currently `?v=3`) in `index.html` and in every `import … from './x.js?v=3'` so phones fetch the new version.
+When you change any `.js`/`.css` file, bump the `?v=` number (currently `?v=4`) in `index.html` and in every `import … from './x.js?v=4'` so phones fetch the new version.
+
+The version (`APP_VERSION` and `APP_DATE` in `state.js`) shows on the sign-in screen and at the bottom of Profile; bump `APP_VERSION` and the `?v=` number together on every release.
 
 ## Data model (Firestore)
 - `users/{uid}` — profile + notification settings (private).

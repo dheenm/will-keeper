@@ -1,16 +1,16 @@
 import {
   auth, db, provider, signInWithPopup, onAuthStateChanged, signOut,
   doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, query, orderBy, limit, onSnapshot, serverTimestamp
-} from './fb.js?v=3';
+} from './fb.js?v=4';
 import {
   h, icon, chip, avatar, go, setRouter, toast, toastError, busy, confirmSheet, closeAllSheets,
   fmtTime, fmtDay, dayKey, topBar, loadingView, emptyState
-} from './ui.js?v=3';
+} from './ui.js?v=4';
 import {
   session, onSession, emitSession, onLeave, runLeave, cleanEmail, firstName, plural, commitOps, BATCH,
-  ADMIN_UID, refreshApproval, PROFILE_DEFAULTS, ROLE_LABEL, ROLE_CHIP, profile, visibleInbox, unreadBadgeCount, unreadForWill
-} from './state.js?v=3';
-import { getCtx, releaseCtx, clearSecrets, willScreen, lineScreen, editScreen, peopleScreen, logScreen, imAlive } from './will.js?v=3';
+  ADMIN_UID, APP_VERSION, APP_DATE, refreshApproval, PROFILE_DEFAULTS, ROLE_LABEL, ROLE_CHIP, profile, visibleInbox, unreadBadgeCount, unreadForWill
+} from './state.js?v=4';
+import { getCtx, releaseCtx, clearSecrets, willScreen, lineScreen, editScreen, peopleScreen, logScreen, imAlive } from './will.js?v=4';
 
 window.__wkReady = true;
 
@@ -168,6 +168,10 @@ function profileButton() {
   return h('button', { class: 'icon-btn avatar-btn', type: 'button', 'aria-label': 'Profile', onClick: () => go('#/profile') }, avatar(session.photo, session.myName, 34));
 }
 
+function versionLine() {
+  return h('p', { class: 'muted small center' }, `Version ${APP_VERSION} · ${APP_DATE}`);
+}
+
 /* ---------------- login ---------------- */
 function renderLogin() {
   const err = h('p', { class: 'field-error center', role: 'alert' });
@@ -189,7 +193,8 @@ function renderLogin() {
     h('p', { class: 'muted' }, 'Only people you invite can see your will.'),
     h('p', { class: 'muted' }, 'Creating a will is by invitation.'),
     h('a', { class: 'link', href: '#/privacy' }, 'Privacy policy'),
-    h('p', { class: 'muted small' }, 'Will Keeper is not a legal will.')));
+    h('p', { class: 'muted small' }, 'Will Keeper is not a legal will.'),
+    versionLine()));
 }
 
 /* ---------------- home ---------------- */
@@ -423,7 +428,8 @@ function renderProfile() {
         h('button', { class: 'btn btn-ghost', type: 'button', onClick: async () => {
           try { await signOut(auth); go('#/'); } catch (e) { toastError(e); }
         } }, 'Sign out')),
-      dangerBox));
+      dangerBox,
+      versionLine()));
 
   let alive = true;
   onLeave(() => { alive = false; });
