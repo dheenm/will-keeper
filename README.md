@@ -17,8 +17,9 @@ Static files only (GitHub Pages, no build step). Firebase Auth (Google) + Cloud 
 | `fb.js` | Firebase init + SDK re-exports |
 | `firestore.rules` | Security rules (the real access control) |
 | `manifest.webmanifest` | Install-to-home-screen manifest |
+| `icons/` | Home-screen icons (`icon-192.png`, `icon-512.png`, `apple-touch-icon.png`); binary, so they are uploaded through the GitHub website |
 
-When you change any `.js`/`.css` file, bump the `?v=` number (currently `?v=4`) in `index.html` and in every `import … from './x.js?v=4'` so phones fetch the new version.
+When you change any `.js`/`.css` file, bump the `?v=` number (currently `?v=5`) in `index.html` and in every `import … from './x.js?v=5'` so phones fetch the new version.
 
 The version (`APP_VERSION` and `APP_DATE` in `state.js`) shows on the sign-in screen and at the bottom of Profile; bump `APP_VERSION` and the `?v=` number together on every release.
 

@@ -1,16 +1,16 @@
 import {
   auth, db, provider, signInWithPopup, onAuthStateChanged, signOut,
   doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, query, orderBy, limit, onSnapshot, serverTimestamp
-} from './fb.js?v=4';
+} from './fb.js?v=5';
 import {
   h, icon, chip, avatar, go, setRouter, toast, toastError, busy, confirmSheet, closeAllSheets,
   fmtTime, fmtDay, dayKey, topBar, loadingView, emptyState
-} from './ui.js?v=4';
+} from './ui.js?v=5';
 import {
   session, onSession, emitSession, onLeave, runLeave, cleanEmail, firstName, plural, commitOps, BATCH,
   ADMIN_UID, APP_VERSION, APP_DATE, refreshApproval, PROFILE_DEFAULTS, ROLE_LABEL, ROLE_CHIP, profile, visibleInbox, unreadBadgeCount, unreadForWill
-} from './state.js?v=4';
-import { getCtx, releaseCtx, clearSecrets, willScreen, lineScreen, editScreen, peopleScreen, logScreen, imAlive } from './will.js?v=4';
+} from './state.js?v=5';
+import { getCtx, releaseCtx, clearSecrets, willScreen, lineScreen, editScreen, peopleScreen, logScreen, imAlive } from './will.js?v=5';
 
 window.__wkReady = true;
 
@@ -185,7 +185,7 @@ function renderLogin() {
       .finally(() => { btn.disabled = false; });
   });
   appEl.append(h('main', { class: 'login' },
-    h('div', { class: 'login-mark', 'aria-hidden': 'true' }, icon('doc', 'ic-xl')),
+    h('div', { class: 'wk-logo wk-logo-login', 'aria-hidden': 'true' }),
     h('h1', {}, 'Will Keeper'),
     h('p', { class: 'tagline' }, 'A quiet place for your last wishes — kept for the people you trust.'),
     btn,
@@ -203,7 +203,7 @@ function renderHome() {
   const mineBox = h('div', { class: 'card hero' }, loadingView());
   const sharedBox = h('div', { class: 'list' }, loadingView());
   appEl.append(
-    topBar({ title: 'Will Keeper', right: [bellButton(), profileButton()] }),
+    topBar({ title: [h('span', { class: 'wk-logo wk-logo-bar', 'aria-hidden': 'true' }), 'Will Keeper'], right: [bellButton(), profileButton()] }),
     h('main', { class: 'page' },
       h('p', { class: 'welcome' }, `Welcome back, ${first}`),
       mineBox,
