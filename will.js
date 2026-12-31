@@ -1,16 +1,16 @@
 import {
   db, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, query, orderBy, limit,
   onSnapshot, writeBatch, serverTimestamp, increment
-} from './fb.js?v=5';
+} from './fb.js?v=6';
 import {
   h, icon, chip, go, toast, toastError, busy, openSheet, confirmSheet, askPassword, passwordField,
   fmtTime, fmtDate, toMillis, topBar, loadingView, messageCard, noAccessView, emptyState, friendlyError, cancelledError
-} from './ui.js?v=5';
-import { encryptPayload, decryptPayload } from './crypto.js?v=5';
+} from './ui.js?v=6';
+import { encryptPayload, decryptPayload } from './crypto.js?v=6';
 import {
   session, onLeave, cleanEmail, firstName, plural, commitOps, BATCH, refreshApproval, notify, notifyMany, logAction,
   ROLE_LABEL, ROLE_CHIP
-} from './state.js?v=5';
+} from './state.js?v=6';
 
 const TABS = ['instructions', 'settlements', 'suggestions'];
 const TAB_LABEL = { instructions: 'Instructions', settlements: 'Settlements', suggestions: 'Suggestions' };
@@ -906,10 +906,14 @@ function assignRow(c, line, v) {
   return h('div', { class: 'row' }, icon('person'), inlineHidden(c, line, 'assignment', v.parts.assignment, v.assigneeName));
 }
 
-function wholeHidden(c, line, v, pv) {
+// compact: list rows show a one-line "Hidden · Tap to reveal" instead of the blurred preview.
+function wholeHidden(c, line, v, pv, compact) {
   if (pv.state === 'loading') return h('div', { class: 'hidden-block' }, h('span', { class: 'muted' }, 'Loading…'));
   if (pv.state === 'missing') return h('div', { class: 'hidden-block' }, icon('lock'), h('span', { class: 'muted' }, 'Hidden value unavailable'));
   if (pv.state === 'error') return h('div', { class: 'hidden-block' }, icon('lock'), h('span', { class: 'muted' }, "Couldn't load this hidden line — retrying…"));
+  if (pv.state === 'tap' && compact) {
+    return h('button', { class: 'hidden-row', type: 'button', onClick: stop(() => c.reveal(line, 'line')) }, icon('lock'), h('span', {}, 'Hidden · Tap to reveal'));
+  }
   if (pv.state === 'tap') {
     return h('div', { class: 'blur-wrap' },
       h('div', { class: 'blurred', 'aria-hidden': 'true' },
@@ -946,7 +950,7 @@ function hiddenChips(c, line, v) {
 }
 
 function metaChips(line) {
-  return h('div', { class: 'chips' },
+  return h('div', { class: 'chips meta' },
     chip(STATUS_LABEL[line.status] || 'Not started', STATUS_CHIP[line.status] || 'chip-ns'),
     line.tab === 'settlements' && line.kind ? chip(line.kind === 'mandatory' ? 'Mandatory' : 'Optional', line.kind === 'mandatory' ? 'chip-mand' : 'chip-opt') : null,
     line.commentCount > 0 ? h('span', { class: 'comment-count', 'aria-label': plural(line.commentCount, 'comment') }, icon('comment'), String(line.commentCount)) : null);
@@ -954,7 +958,7 @@ function metaChips(line) {
 
 function lineBody(c, line, v, big) {
   const out = [];
-  if (v.parts.line && v.textState !== 'open') out.push(wholeHidden(c, line, v, v.parts.line));
+  if (v.parts.line && v.textState !== 'open') out.push(wholeHidden(c, line, v, v.parts.line, !big));
   else {
     out.push(h('p', { class: 'line-text' + (big ? ' big' : '') }, v.text || '(No text)'));
     const cr = contactRow(c, line, v);
@@ -1581,6 +1585,7 @@ function unlockCard(c) {
     h('p', { class: 'muted' }, `When ${NEEDED} trusted people confirm ${c.isOwner ? 'your' : c.ownerFirst + "'s"} passing, everything hidden unlocks for everyone with access — including "After death" and password lines. ${c.isOwner ? 'If someone confirms by mistake, tap "I\'m alive" to reset.' : ''}`),
     h('p', {}, h('strong', {}, 'Trusted to confirm: '), trusted.length ? trusted.map((p) => p.name || p.email).join(', ') : 'No one yet'),
     h('p', {}, h('strong', {}, `${Math.min(n, NEEDED)} of ${NEEDED} confirmed`), c.unlocked ? ` · Unlocked on ${fmtDate(c.will.unlockedAt)}` : ''),
+    h('div', { class: 'progress', 'aria-hidden': 'true' }, h('span', { style: `width:${Math.round((Math.min(n, NEEDED) / NEEDED) * 100)}%` })),
     n ? h('ul', { class: 'plain-list' }, c.confirmations.map((x) => h('li', {}, `${x.name || x.email || x.id} · ${fmtTime(x.at)}`))) : null,
     c.isOwner && !c.readOnly && (n || c.unlocked) ? h('button', { class: 'btn btn-attn', type: 'button', onClick: () => imAlive(c.w) }, "I'm alive — reset and lock again") : null);
 }

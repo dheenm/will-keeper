@@ -301,13 +301,15 @@ export function askPassword({ title = 'Enter password', text = '', submit = 'Ope
 }
 
 /* ---------- common blocks ---------- */
-export function topBar({ back, title, sub, right, titleExtra }) {
-  return h('header', { class: 'topbar' },
-    back ? h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Back', onClick: () => go(back) }, icon('back')) : null,
+// hero: optional block shown below the title row, inside the header band (Home).
+export function topBar({ back, title, sub, right, titleExtra, hero }) {
+  return h('header', { class: 'topbar' + (hero ? ' has-hero' : '') },
+    back ? h('button', { class: 'icon-btn back', type: 'button', 'aria-label': 'Back', onClick: () => go(back) }, icon('back')) : null,
     h('div', { class: 'topbar-title' },
       h('div', { class: 'title-row' }, h('h1', {}, title), titleExtra || null),
       sub ? h('p', { class: 'sub' }, sub) : null),
-    right ? h('div', { class: 'topbar-right' }, right) : null);
+    right ? h('div', { class: 'topbar-right' }, right) : null,
+    hero ? h('div', { class: 'topbar-hero' }, hero) : null);
 }
 
 export function loadingView(text = 'Loading…') {

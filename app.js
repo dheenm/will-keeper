@@ -1,18 +1,19 @@
 import {
   auth, db, provider, signInWithPopup, onAuthStateChanged, signOut,
   doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, query, orderBy, limit, onSnapshot, serverTimestamp
-} from './fb.js?v=5';
+} from './fb.js?v=6';
 import {
   h, icon, chip, avatar, go, setRouter, toast, toastError, busy, confirmSheet, closeAllSheets,
   fmtTime, fmtDay, dayKey, topBar, loadingView, emptyState
-} from './ui.js?v=5';
+} from './ui.js?v=6';
 import {
   session, onSession, emitSession, onLeave, runLeave, cleanEmail, firstName, plural, commitOps, BATCH,
-  ADMIN_UID, APP_VERSION, APP_DATE, refreshApproval, PROFILE_DEFAULTS, ROLE_LABEL, ROLE_CHIP, profile, visibleInbox, unreadBadgeCount, unreadForWill
-} from './state.js?v=5';
-import { getCtx, releaseCtx, clearSecrets, willScreen, lineScreen, editScreen, peopleScreen, logScreen, imAlive } from './will.js?v=5';
+  ADMIN_UID, APP_VERSION, APP_DATE, THEMES, THEME_NAMES, DEFAULT_THEME, themeId, applyTheme, refreshApproval, PROFILE_DEFAULTS, ROLE_LABEL, ROLE_CHIP, profile, visibleInbox, unreadBadgeCount, unreadForWill
+} from './state.js?v=6';
+import { getCtx, releaseCtx, clearSecrets, willScreen, lineScreen, editScreen, peopleScreen, logScreen, imAlive } from './will.js?v=6';
 
 window.__wkReady = true;
+applyTheme(DEFAULT_THEME);
 
 const appEl = document.getElementById('app');
 let authKnown = false;
@@ -94,11 +95,13 @@ onAuthStateChanged(auth, async (user) => {
     session.isAdmin = user.uid === ADMIN_UID;
     session.isApproved = session.isAdmin ? true : null;
     try { await ensureUserDoc(); } catch (e) { console.warn(e); session.profile = session.profile || { ...PROFILE_DEFAULTS }; }
+    applyTheme(session.profile && session.profile.theme);
     startInbox();
     refreshOwnerName();
   } else {
     if (user) signOut(auth).catch(() => {});
     Object.assign(session, { user: null, uid: '', myEmail: '', myName: '', photo: '', isAdmin: false, isApproved: null, profile: null });
+    applyTheme(DEFAULT_THEME);
   }
   authKnown = true;
   emitSession();
@@ -193,7 +196,7 @@ function renderLogin() {
     h('p', { class: 'muted' }, 'Only people you invite can see your will.'),
     h('p', { class: 'muted' }, 'Creating a will is by invitation.'),
     h('a', { class: 'link', href: '#/privacy' }, 'Privacy policy'),
-    h('p', { class: 'muted small' }, 'Will Keeper is not a legal will.'),
+    h('p', { class: 'muted small login-foot' }, 'Will Keeper is not a legal will.'),
     versionLine()));
 }
 
@@ -203,9 +206,12 @@ function renderHome() {
   const mineBox = h('div', { class: 'card hero' }, loadingView());
   const sharedBox = h('div', { class: 'list' }, loadingView());
   appEl.append(
-    topBar({ title: [h('span', { class: 'wk-logo wk-logo-bar', 'aria-hidden': 'true' }), 'Will Keeper'], right: [bellButton(), profileButton()] }),
+    topBar({
+      title: [h('span', { class: 'wk-logo wk-logo-bar', 'aria-hidden': 'true' }), 'Will Keeper'],
+      right: [bellButton(), profileButton()],
+      hero: [h('p', { class: 'eyebrow' }, 'Welcome back'), h('p', { class: 'hero-name' }, first)]
+    }),
     h('main', { class: 'page' },
-      h('p', { class: 'welcome' }, `Welcome back, ${first}`),
       mineBox,
       h('h2', { class: 'section-title' }, icon('people'), 'Shared with me'),
       sharedBox));
@@ -391,7 +397,26 @@ function renderProfile() {
       session.profile = { ...(session.profile || {}), ...upd };
       emitSession();
       toast('Saved.');
-    } catch (e) { toastError(e); }
+      return true;
+    } catch (e) { toastError(e); return false; }
+  };
+  const themeInputs = new Map();
+  const themeRadio = (id) => {
+    const r = h('input', { type: 'radio', name: 'theme', value: id, checked: themeId(p.theme) === id });
+    themeInputs.set(id, r);
+    r.addEventListener('change', async () => {
+      if (!r.checked) return;
+      const prev = themeId(profile().theme);
+      applyTheme(id);
+      if (!(await save({ theme: id }))) {
+        applyTheme(prev);
+        const back = themeInputs.get(prev);
+        if (back) back.checked = true;
+      }
+    });
+    return h('label', { class: 'check theme-opt' }, r,
+      h('span', { class: 'swatch', 'data-theme': id, 'aria-hidden': 'true' }, h('span'), h('span'), h('span')),
+      h('span', {}, THEME_NAMES[id] || id));
   };
   const radio = (val, label) => {
     const r = h('input', { type: 'radio', name: 'notify-mode', value: val, checked: p.notifyMode === val });
@@ -417,6 +442,9 @@ function renderProfile() {
         radio('daily', 'One daily summary'),
         toggle('notifyComments', 'Comments on my will'),
         toggle('notifyAssigned', 'Lines assigned to me')),
+      h('div', { class: 'card stack', role: 'radiogroup', 'aria-label': 'Appearance' },
+        h('h2', { class: 'card-title' }, icon('gear'), 'Appearance'),
+        THEMES.map(themeRadio)),
       h('div', { class: 'card stack' },
         h('h2', { class: 'card-title' }, icon('people'), 'Co-will'),
         cowillBox,

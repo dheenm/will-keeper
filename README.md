@@ -8,7 +8,7 @@ Static files only (GitHub Pages, no build step). Firebase Auth (Google) + Cloud 
 | File | Purpose |
 |---|---|
 | `index.html` | App shell, PWA meta tags, 15 s load-failure fallback |
-| `styles.css` | Slate-and-teal theme, mobile-first |
+| `styles.css` | Themes as CSS custom properties (default Navy & Brass; picked in Profile → Appearance), mobile-first |
 | `app.js` | Entry module: auth, router, Login, Home, Notifications, Profile, Who can create a will (admin), Privacy |
 | `will.js` | Will screen, line details, add/edit line, hide/unhide/assign, people & unlock, access log |
 | `state.js` | Session state, notifications/log writers, batched writes |
@@ -19,12 +19,12 @@ Static files only (GitHub Pages, no build step). Firebase Auth (Google) + Cloud 
 | `manifest.webmanifest` | Install-to-home-screen manifest |
 | `icons/` | Home-screen icons (`icon-192.png`, `icon-512.png`, `apple-touch-icon.png`); binary, so they are uploaded through the GitHub website |
 
-When you change any `.js`/`.css` file, bump the `?v=` number (currently `?v=5`) in `index.html` and in every `import … from './x.js?v=5'` so phones fetch the new version.
+When you change any `.js`/`.css` file, bump the `?v=` number (currently `?v=6`) in `index.html` and in every `import … from './x.js?v=6'` so phones fetch the new version.
 
 The version (`APP_VERSION` and `APP_DATE` in `state.js`) shows on the sign-in screen and at the bottom of Profile; bump `APP_VERSION` and the `?v=` number together on every release.
 
 ## Data model (Firestore)
-- `users/{uid}` — profile + notification settings (private).
+- `users/{uid}` — profile + notification settings + `theme` (private).
 - `wills/{ownerUid}` — owner, last edited by/at, `unlocked`, `unlockedAt`, `unlockedBy`.
   - `people/{email}` — `role` (`cowill`/`viewer`), `trusted`, `name`, `lastSeenAt`.
   - `lines/{id}` — public part of a line (`tab`, `kind`, `order`, text, contact, assignee, status, `hidden` map, comment count).

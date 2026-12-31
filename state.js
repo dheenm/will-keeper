@@ -1,5 +1,5 @@
-import { db, doc, getDoc, setDoc, collection, writeBatch, serverTimestamp } from './fb.js?v=5';
-import { dayKey } from './ui.js?v=5';
+import { db, doc, getDoc, setDoc, collection, writeBatch, serverTimestamp } from './fb.js?v=6';
+import { dayKey } from './ui.js?v=6';
 
 export const session = {
   user: null,
@@ -18,8 +18,34 @@ export const session = {
 export const ADMIN_UID = 'X235had9uTa2a9YU1jWU92hLY8g2';
 
 // Shown in the app; must equal the ?v= number in index.html and every import.
-export const APP_VERSION = 5;
+export const APP_VERSION = 6;
 export const APP_DATE = '31 Dec 2026';
+
+/* ---------- themes ---------- */
+// Enabled themes, in picker order. Each id has a [data-theme] block in styles.css (the default is also :root).
+export const THEMES = ['navy-brass', 'navy-gold', 'islamic', 'graphite', 'editorial', 'teal'];
+export const DEFAULT_THEME = 'navy-brass';
+export const THEME_NAMES = {
+  'navy-brass': 'Navy & Brass',
+  'navy-gold': 'Classic Navy & Gold',
+  islamic: 'Islamic Classic',
+  graphite: 'Graphite (dark)',
+  editorial: 'Editorial',
+  teal: 'Original'
+};
+
+export function themeId(id) { return THEMES.includes(id) ? id : DEFAULT_THEME; }
+
+// Applies a theme to the page (nothing is stored on the device) and returns the id used.
+export function applyTheme(id) {
+  const t = themeId(id);
+  const root = document.documentElement;
+  root.dataset.theme = t;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  const color = getComputedStyle(root).getPropertyValue('--header-bg').trim();
+  if (meta && color) meta.setAttribute('content', color);
+  return t;
+}
 
 export const PROFILE_DEFAULTS = { notifyMode: 'every', notifyComments: true, notifyAssigned: true };
 

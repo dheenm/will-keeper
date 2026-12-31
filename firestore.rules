@@ -47,13 +47,14 @@ service cloud.firestore {
       return getAfter(willPath(w)).data.ownerEmail == e || existsAfter(personPath(w, e));
     }
     function validUser(d) {
-      return d.keys().hasOnly(['name', 'email', 'photo', 'notifyMode', 'notifyComments', 'notifyAssigned', 'createdAt'])
+      return d.keys().hasOnly(['name', 'email', 'photo', 'notifyMode', 'notifyComments', 'notifyAssigned', 'createdAt', 'theme'])
         && str(d.get('name', ''), 200)
         && str(d.get('email', ''), 320)
         && str(d.get('photo', ''), 2048)
         && d.get('notifyMode', 'every') in ['every', 'daily']
         && d.get('notifyComments', true) is bool
-        && d.get('notifyAssigned', true) is bool;
+        && d.get('notifyAssigned', true) is bool
+        && d.get('theme', 'navy-brass') in ['navy-brass', 'navy-gold', 'islamic', 'editorial', 'graphite', 'teal'];
     }
 
     match /users/{uid} {
