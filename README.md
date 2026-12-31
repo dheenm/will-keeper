@@ -14,6 +14,7 @@ Static files only (GitHub Pages, no build step). Firebase Auth (Google) + Cloud 
 | `state.js` | Session state, notifications/log writers, batched writes |
 | `ui.js` | Safe DOM helper, icons, sheets, toasts, time formatting |
 | `csv.js` | CSV import: decoding (UTF-8, windows-1252 fallback), parsing and validation of will lines |
+| `linetext.js` | What the will list shows as a line's heading (the Header, else the first line of the Description) |
 | `contact-pick.js` | "Pick from contacts" on add/edit line: Contact Picker API detection and reading the picked name and numbers (shown only where the browser supports it, e.g. Chrome on Android) |
 | `import-template.csv` | Empty import template (UTF-8 with BOM, three [Example] rows), downloaded from Import on the will screen |
 | `crypto.js` | Password mode: PBKDF2-SHA-256 (250k) → AES-GCM-256 |
@@ -22,7 +23,7 @@ Static files only (GitHub Pages, no build step). Firebase Auth (Google) + Cloud 
 | `manifest.webmanifest` | Install-to-home-screen manifest |
 | `icons/` | Home-screen icons (`icon-192.png`, `icon-512.png`, `apple-touch-icon.png`); binary, so they are uploaded through the GitHub website |
 
-When you change any `.js`/`.css` file, bump the `?v=` number (currently `?v=10`) in `index.html` and in every `import … from './x.js?v=10'` so phones fetch the new version.
+When you change any `.js`/`.css` file, bump the `?v=` number (currently `?v=11`) in `index.html` and in every `import … from './x.js?v=11'` so phones fetch the new version.
 
 The version (`APP_VERSION` and `APP_DATE` in `state.js`) shows on the sign-in screen and at the bottom of Profile; bump `APP_VERSION` and the `?v=` number together on every release.
 
@@ -30,7 +31,7 @@ The version (`APP_VERSION` and `APP_DATE` in `state.js`) shows on the sign-in sc
 - `users/{uid}` — profile + notification settings + `theme` (private).
 - `wills/{ownerUid}` — owner, last edited by/at, `unlocked`, `unlockedAt`, `unlockedBy`.
   - `people/{email}` — `role` (`cowill`/`viewer`), `trusted`, `name`, `lastSeenAt`.
-  - `lines/{id}` — public part of a line (`tab`, `kind`, `order`, text, contact, assignee, status, `hidden` map, comment count).
+  - `lines/{id}` — public part of a line (`tab`, `kind`, `order`, header `title` (optional) and description `text`, contact, assignee, status, `hidden` map, comment count).
     - `secret/{line|contact|assignment}` — reveal copy per hidden part (`mode`, `visibleTo`, plain `payload` or encrypted `enc`).
     - `sealed/{part}` — plain copy for owner/co-wills (and everyone after unlock).
     - `comments/{id}`

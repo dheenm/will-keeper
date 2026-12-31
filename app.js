@@ -1,16 +1,16 @@
 import {
   auth, db, provider, signInWithPopup, onAuthStateChanged, signOut,
   doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, query, orderBy, limit, onSnapshot, writeBatch, serverTimestamp
-} from './fb.js?v=10';
+} from './fb.js?v=11';
 import {
   h, icon, chip, avatar, go, setRouter, toast, toastError, busy, confirmSheet, closeAllSheets,
   fmtTime, fmtDay, fmtDate, dayKey, toMillis, topBar, loadingView, emptyState
-} from './ui.js?v=10';
+} from './ui.js?v=11';
 import {
   session, onSession, emitSession, onLeave, runLeave, cleanEmail, firstName, plural, commitOps, BATCH,
   ADMIN_EMAILS, requestState, isPendingRequest, REQUEST_RETRY_MS, APP_VERSION, APP_DATE, THEMES, THEME_NAMES, DEFAULT_THEME, themeId, applyTheme, refreshApproval, PROFILE_DEFAULTS, ROLE_LABEL, ROLE_CHIP, profile, visibleInbox, unreadBadgeCount, unreadForWill
-} from './state.js?v=10';
-import { getCtx, releaseCtx, clearSecrets, willScreen, lineScreen, editScreen, peopleScreen, logScreen, secretsScreen, imAlive } from './will.js?v=10';
+} from './state.js?v=11';
+import { getCtx, releaseCtx, clearSecrets, willScreen, lineScreen, editScreen, peopleScreen, logScreen, secretsScreen, imAlive } from './will.js?v=11';
 
 window.__wkReady = true;
 applyTheme(DEFAULT_THEME);
@@ -677,25 +677,28 @@ function renderAdmin(tabParam) {
     });
     return b;
   };
+  const rejectBtn = (em, name) => {
+    const b = h('button', { class: 'btn btn-small btn-danger-ghost', type: 'button' }, 'Reject');
+    b.addEventListener('click', async () => {
+      const ok = await confirmSheet({ title: `Reject ${name || em}?`, text: 'They can ask again after 24 hours.', ok: 'Reject', danger: true });
+      if (!ok) return;
+      try {
+        await busy(b, 'Rejecting…', () => updateDoc(doc(db, 'requests', em), { status: 'rejected', decidedAt: serverTimestamp(), decidedBy: session.myEmail }));
+        toast('Request rejected.');
+      } catch (ex) { toastError(ex); }
+    });
+    return b;
+  };
   const personRow = (names, actions) => h('div', { class: 'card person' },
     h('div', { class: 'person-head' }, h('div', { class: 'person-names' }, names), actions ? h('div', { class: 'person-actions' }, actions) : null));
 
   const requestRow = (r) => {
     const em = r.email || r.id;
-    const rej = h('button', { class: 'btn btn-small btn-danger-ghost', type: 'button' }, 'Reject');
-    rej.addEventListener('click', async () => {
-      const ok = await confirmSheet({ title: `Reject ${r.name || em}?`, text: 'They can ask again after 24 hours.', ok: 'Reject', danger: true });
-      if (!ok) return;
-      try {
-        await busy(rej, 'Rejecting…', () => updateDoc(doc(db, 'requests', em), { status: 'rejected', decidedAt: serverTimestamp(), decidedBy: session.myEmail }));
-        toast('Request rejected.');
-      } catch (ex) { toastError(ex); }
-    });
     return personRow([
       h('strong', {}, r.name || em),
       h('span', { class: 'muted small' }, em),
       h('span', { class: 'muted small' }, `Requested ${fmtTime(r.at)}`)
-    ], [approveBtn(em, 'Approve', 'btn-primary'), rej]);
+    ], [approveBtn(em, 'Approve', 'btn-primary'), rejectBtn(em, r.name)]);
   };
 
   const approvedRow = (x) => personRow([
@@ -710,15 +713,19 @@ function renderAdmin(tabParam) {
     const req = session.requests.find((r) => r.id === em);
     const rejected = req && !isPendingRequest(req);
     const status = isAdm ? 'Admin' : isOk ? 'Approved' : req ? (rejected ? 'Rejected' : 'Requested') : 'Not approved';
-    let action = null;
-    if (em && !isAdm) action = isOk ? removeBtn(em, 'Remove approval') : approveBtn(em, 'Approve', 'btn-secondary');
+    let actions = null;
+    if (em && !isAdm) {
+      if (isOk) actions = [removeBtn(em, 'Remove approval')];
+      else if (req && isPendingRequest(req)) actions = [approveBtn(em, 'Approve', 'btn-secondary'), rejectBtn(em, req.name || u.name)];
+      else actions = [approveBtn(em, 'Approve', 'btn-secondary')];
+    }
     return personRow([
       h('strong', {}, u.name || em || 'Unknown'),
       em ? h('span', { class: 'muted small' }, em) : null,
       h('span', { class: 'muted small' }, u.createdAt ? `Joined ${fmtDate(u.createdAt)}` : 'Joined date unknown'),
       h('div', { class: 'chips' }, chip(status, 'chip-neutral')),
       status === 'Rejected' ? h('span', { class: 'muted small' }, `Can ask again after ${fmtTime(toMillis(req.decidedAt) + REQUEST_RETRY_MS)}`) : null
-    ], action ? [action] : null);
+    ], actions);
   };
 
   const loadAccounts = () => {

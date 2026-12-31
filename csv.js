@@ -1,15 +1,19 @@
 // CSV import of will lines: decoding, parsing and validation. Pure functions, no DOM and no Firebase.
 
-export const TEMPLATE_HEADER = ['Tab', 'Line text', 'Contact name', 'Contact number', 'Assign to (email)', 'Status'];
+export const TEMPLATE_HEADER = ['Tab', 'Header', 'Description', 'Contact name', 'Contact number', 'Assign to (email)', 'Status'];
 export const MAX_FILE_BYTES = 1024 * 1024;
 export const MAX_IMPORT_ROWS = 500;
 // Same limits as validLine in firestore.rules.
-export const LIMITS = { text: 5000, contactName: 200, contactNumber: 100, assigneeEmail: 320 };
+export const LIMITS = { title: 200, text: 5000, contactName: 200, contactNumber: 100, assigneeEmail: 320 };
 export const DECODE_WARNING = 'Some letters may be wrong. Save as CSV UTF-8 next time.';
 export const BAD_HEADER = "This doesn't look like the Will Keeper template";
 
 const FIELD_BY_HEADER = {
   'tab': 'tab',
+  'header': 'title',
+  'heading': 'title',
+  'title': 'title',
+  'description': 'text',
   'line text': 'text',
   'contact name': 'contactName',
   'contact number': 'contactNumber',
@@ -73,7 +77,7 @@ export function parseCsv(text, delim) {
   return rows;
 }
 
-// text: decoded file. opts.existing: [{ tab, text }] visible lines; opts.assignees: [{ email, name }] (owner + People).
+// text: decoded file. opts.existing: [{ tab, title, text }] visible lines; opts.assignees: [{ email, name }] (owner + People).
 export function planImport(text, { existing = [], assignees = [] } = {}) {
   const rows = parseCsv(text, detectDelimiter(text));
   const out = { error: '', lines: [], skipped: [], warnings: [], examples: 0, duplicates: 0, byTab: { instructions: 0, settlements: 0, suggestions: 0 } };
@@ -83,33 +87,35 @@ export function planImport(text, { existing = [], assignees = [] } = {}) {
     const f = FIELD_BY_HEADER[norm(hd)];
     if (f && col[f] === undefined) col[f] = i;
   });
-  if (col.text === undefined) { out.error = BAD_HEADER; return out; }
+  if (col.text === undefined && col.title === undefined) { out.error = BAD_HEADER; return out; }
 
   const people = new Map(assignees.map((p) => [norm(p.email), p]));
-  const seen = new Set(existing.map((l) => `${l.tab}\u0000${String(l.text || '').trim()}`));
+  const key = (tab, title, text) => `${tab}\u0000${title}\u0000${text}`;
+  const seen = new Set(existing.map((l) => key(l.tab, String(l.title || '').trim(), String(l.text || '').trim())));
   for (let r = 1; r < rows.length; r++) {
     const rowNo = r + 1;
     const cell = (f) => (col[f] === undefined ? '' : String(rows[r][col[f]] ?? '').trim());
     if (rows[r].every((v) => String(v).trim() === '')) continue;
     const v = {
-      text: cell('text'), contactName: cell('contactName'), contactNumber: cell('contactNumber'),
+      title: cell('title'), text: cell('text'), contactName: cell('contactName'), contactNumber: cell('contactNumber'),
       assignee: cell('assignee'), tab: cell('tab'), status: cell('status')
     };
-    if (v.text.toLowerCase().startsWith(EXAMPLE)) { out.examples++; out.skipped.push({ row: rowNo, reason: 'Example row' }); continue; }
+    if (v.title.toLowerCase().startsWith(EXAMPLE) || v.text.toLowerCase().startsWith(EXAMPLE)) { out.examples++; out.skipped.push({ row: rowNo, reason: 'Example row' }); continue; }
     const problems = [];
-    if (!v.text) problems.push('Line text is empty');
+    if (!v.title && !v.text) problems.push('Header and Description are both empty');
     const tab = v.tab === '' ? 'instructions' : TAB_BY_NAME[norm(v.tab)];
     if (!tab) problems.push(`Unknown tab "${v.tab}" (use Instructions, Settlements or Suggestions)`);
     const status = v.status === '' ? 'not_started' : STATUS_BY_NAME[norm(v.status).replace(/[_-]/g, ' ')];
     if (!status) problems.push(`Unknown status "${v.status}" (use Not started, In progress or Done)`);
-    if (v.text.length > LIMITS.text) problems.push(`Line text is longer than ${LIMITS.text} characters`);
+    if (v.title.length > LIMITS.title) problems.push(`Header is longer than ${LIMITS.title} characters`);
+    if (v.text.length > LIMITS.text) problems.push(`Description is longer than ${LIMITS.text} characters`);
     if (v.contactName.length > LIMITS.contactName) problems.push(`Contact name is longer than ${LIMITS.contactName} characters`);
     if (v.contactNumber.length > LIMITS.contactNumber) problems.push(`Contact number is longer than ${LIMITS.contactNumber} characters`);
     if (v.assignee.length > LIMITS.assigneeEmail) problems.push(`Assign to is longer than ${LIMITS.assigneeEmail} characters`);
     if (problems.length) { out.skipped.push({ row: rowNo, reason: problems.join('; ') }); continue; }
-    const key = `${tab}\u0000${v.text}`;
-    if (seen.has(key)) { out.duplicates++; out.skipped.push({ row: rowNo, reason: 'Same tab and text as a line already in the will or earlier in the file' }); continue; }
-    seen.add(key);
+    const k = key(tab, v.title, v.text);
+    if (seen.has(k)) { out.duplicates++; out.skipped.push({ row: rowNo, reason: 'Same tab, header and description as a line already in the will or earlier in the file' }); continue; }
+    seen.add(k);
     let assigneeEmail = '';
     let assigneeName = '';
     if (v.assignee) {
@@ -117,7 +123,7 @@ export function planImport(text, { existing = [], assignees = [] } = {}) {
       if (p) { assigneeEmail = norm(p.email); assigneeName = p.name || p.email; }
       else out.warnings.push({ row: rowNo, reason: `${v.assignee} is not you or on the People list — imported unassigned` });
     }
-    out.lines.push({ row: rowNo, tab, status, text: v.text, contactName: v.contactName, contactNumber: v.contactNumber, assigneeEmail, assigneeName });
+    out.lines.push({ row: rowNo, tab, status, title: v.title, text: v.text, contactName: v.contactName, contactNumber: v.contactNumber, assigneeEmail, assigneeName });
     out.byTab[tab]++;
   }
   if (out.lines.length > MAX_IMPORT_ROWS) {

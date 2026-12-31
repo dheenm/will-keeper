@@ -1,5 +1,5 @@
-import { db, doc, getDoc, setDoc, collection, writeBatch, serverTimestamp } from './fb.js?v=10';
-import { dayKey, toMillis } from './ui.js?v=10';
+import { db, doc, getDoc, setDoc, collection, writeBatch, serverTimestamp } from './fb.js?v=11';
+import { dayKey, toMillis } from './ui.js?v=11';
 
 export const session = {
   user: null,
@@ -20,8 +20,8 @@ export const session = {
 export const ADMIN_EMAILS = ['dheenjaabir@gmail.com', 'chatmealways@gmail.com'];
 
 // Shown in the app; must equal the ?v= number in index.html and every import.
-export const APP_VERSION = 10;
-export const APP_DATE = '31 Dec 2026';
+export const APP_VERSION = 11;
+export const APP_DATE = '1 Jan 2027';
 
 /* ---------- themes ---------- */
 // Enabled themes, in picker order. Each id has a [data-theme] block in styles.css (the default is also :root).

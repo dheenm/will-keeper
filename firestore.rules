@@ -41,7 +41,9 @@ service cloud.firestore {
       return d.tab in ['instructions', 'settlements', 'suggestions']
         && d.status in ['not_started', 'in_progress', 'done']
         && str(d.text, 5000) && str(d.contactName, 200) && str(d.contactNumber, 100)
-        && str(d.assigneeEmail, 320) && str(d.assigneeName, 200);
+        && str(d.assigneeEmail, 320) && str(d.assigneeName, 200)
+        && str(d.get('title', ''), 200)
+        && (d.get('title', '') == '' || !(d.get('hidden', {}).get('line', '') in ['tap', 'password', 'after', 'only']));
     }
     function validSecret(d) {
       return d.keys().hasAll(['title', 'username', 'secret', 'notes', 'order', 'createdAt', 'updatedAt'])

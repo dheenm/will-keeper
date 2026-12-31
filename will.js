@@ -1,18 +1,19 @@
 import {
   db, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, query, orderBy, limit,
   onSnapshot, writeBatch, serverTimestamp, increment
-} from './fb.js?v=10';
+} from './fb.js?v=11';
 import {
   h, icon, chip, go, toast, toastError, busy, openSheet, confirmSheet, askPassword, passwordField,
   fmtTime, fmtDate, toMillis, topBar, loadingView, messageCard, noAccessView, emptyState, friendlyError, cancelledError
-} from './ui.js?v=10';
-import { encryptPayload, decryptPayload } from './crypto.js?v=10';
-import { decodeCsvBytes, planImport, MAX_FILE_BYTES } from './csv.js?v=10';
-import { canPickContact, extractContact } from './contact-pick.js?v=10';
+} from './ui.js?v=11';
+import { encryptPayload, decryptPayload } from './crypto.js?v=11';
+import { decodeCsvBytes, planImport, MAX_FILE_BYTES } from './csv.js?v=11';
+import { canPickContact, extractContact } from './contact-pick.js?v=11';
+import { lineHeading } from './linetext.js?v=11';
 import {
   session, onLeave, cleanEmail, firstName, plural, commitOps, BATCH, refreshApproval, notify, notifyMany, logAction,
   ROLE_LABEL, ROLE_CHIP
-} from './state.js?v=10';
+} from './state.js?v=11';
 
 const TABS = ['instructions', 'settlements', 'suggestions'];
 const TAB_LABEL = { instructions: 'Instructions', settlements: 'Settlements', suggestions: 'Suggestions' };
@@ -41,7 +42,7 @@ const pk = (w, l, p) => `${w}|${l}|${p}`;
 function payloadFor(p, v) {
   if (p === 'line') {
     return {
-      text: v.text || '', contactName: v.contactName || '', contactNumber: v.contactNumber || '',
+      title: v.title || '', text: v.text || '', contactName: v.contactName || '', contactNumber: v.contactNumber || '',
       assigneeEmail: v.assigneeEmail || '', assigneeName: v.assigneeName || ''
     };
   }
@@ -321,7 +322,7 @@ class WillCtx {
     PARTS.forEach((p) => { parts[p] = this.partView(line, p); });
     const v = {
       parts,
-      text: line.text || '', contactName: line.contactName || '', contactNumber: line.contactNumber || '',
+      title: line.title || '', text: line.text || '', contactName: line.contactName || '', contactNumber: line.contactNumber || '',
       assigneeEmail: line.assigneeEmail || '', assigneeName: line.assigneeName || '',
       textState: 'public', contactState: 'public', assignState: 'public'
     };
@@ -329,7 +330,7 @@ class WillCtx {
       if (pv.payload) keys.forEach((k) => { v[k] = pv.payload[k] || ''; });
       states.forEach((s) => { v[s] = pv.state; });
     };
-    if (parts.line) apply(parts.line, ['text', 'contactName', 'contactNumber', 'assigneeEmail', 'assigneeName'], ['textState', 'contactState', 'assignState']);
+    if (parts.line) apply(parts.line, ['title', 'text', 'contactName', 'contactNumber', 'assigneeEmail', 'assigneeName'], ['textState', 'contactState', 'assignState']);
     else {
       if (parts.contact) apply(parts.contact, ['contactName', 'contactNumber'], ['contactState']);
       if (parts.assignment) apply(parts.assignment, ['assigneeEmail', 'assigneeName'], ['assignState']);
@@ -609,7 +610,7 @@ class WillCtx {
     return { done, skipped };
   }
 
-  // form: { tab, kind, text, contactName, contactNumber, assigneeEmail, assigneeName, status }
+  // form: { tab, kind, title, text, contactName, contactNumber, assigneeEmail, assigneeName, status }
   // base: { hidden, updatedAt (ms) } of the line as it was when the form loaded.
   async saveLine(line, form, base) {
     const kind = form.tab === 'settlements' ? (form.kind || 'mandatory') : '';
@@ -953,7 +954,7 @@ function wholeHidden(c, line, v, pv, compact) {
   if (pv.state === 'tap') {
     return h('div', { class: 'blur-wrap' },
       h('div', { class: 'blurred', 'aria-hidden': 'true' },
-        h('p', { class: 'line-text' }, v.text || '••••••••••'),
+        h('p', { class: 'line-text' }, v.title || v.text || '••••••••••'),
         v.contactName || v.contactNumber ? h('p', { class: 'small' }, [v.contactName, v.contactNumber].filter(Boolean).join(' · ')) : null),
       h('button', { class: 'reveal-btn', type: 'button', onClick: stop(() => c.reveal(line, 'line')) }, icon('eye'), 'Tap to reveal'));
   }
@@ -985,18 +986,32 @@ function hiddenChips(c, line, v) {
   return chips.length ? h('div', { class: 'chips' }, chips) : null;
 }
 
-function metaChips(line) {
-  return h('div', { class: 'chips meta' },
-    chip(STATUS_LABEL[line.status] || 'Not started', STATUS_CHIP[line.status] || 'chip-ns'),
-    line.tab === 'settlements' && line.kind ? chip(line.kind === 'mandatory' ? 'Mandatory' : 'Optional', line.kind === 'mandatory' ? 'chip-mand' : 'chip-opt') : null,
-    line.commentCount > 0 ? h('span', { class: 'comment-count', 'aria-label': plural(line.commentCount, 'comment') }, icon('comment'), String(line.commentCount)) : null);
+function statusChip(line) {
+  return chip(STATUS_LABEL[line.status] || 'Not started', STATUS_CHIP[line.status] || 'chip-ns');
 }
 
+// withStatus false: the full view shows the status in its own card at the end.
+function metaChips(line, withStatus = true) {
+  const kids = [
+    withStatus ? statusChip(line) : null,
+    line.tab === 'settlements' && line.kind ? chip(line.kind === 'mandatory' ? 'Mandatory' : 'Optional', line.kind === 'mandatory' ? 'chip-mand' : 'chip-opt') : null,
+    line.commentCount > 0 ? h('span', { class: 'comment-count', 'aria-label': plural(line.commentCount, 'comment') }, icon('comment'), String(line.commentCount)) : null
+  ].filter(Boolean);
+  return kids.length ? h('div', { class: 'chips meta' }, kids) : null;
+}
+
+// List rows show only the heading (Header, else the first Description line); the full view shows both.
 function lineBody(c, line, v, big) {
   const out = [];
   if (v.parts.line && v.textState !== 'open') out.push(wholeHidden(c, line, v, v.parts.line, !big));
   else {
-    out.push(h('p', { class: 'line-text' + (big ? ' big' : '') }, v.text || '(No text)'));
+    if (!big) {
+      const hd = lineHeading(v.title, v.text);
+      out.push(h('p', { class: 'line-text ' + (hd.fallback ? 'line-one' : 'line-title') }, hd.text || '(No text)'));
+    } else if (v.title) {
+      out.push(h('p', { class: 'line-text big' }, v.title));
+      if (v.text) out.push(h('p', { class: 'line-text line-desc' }, v.text));
+    } else out.push(h('p', { class: 'line-text big' }, v.text || '(No text)'));
     const cr = contactRow(c, line, v);
     if (cr) out.push(cr);
     out.push(assignRow(c, line, v));
@@ -1023,7 +1038,11 @@ function lineCard(c, line) {
     onKeydown: (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === card) { e.preventDefault(); onActivate(); } }
   },
   sel ? h('span', { class: 'sel-box' + (selected ? ' on' : ''), 'aria-hidden': 'true' }, selected ? icon('check') : null) : null,
-  h('div', { class: 'line-main' }, lineBody(c, line, v, false), metaChips(line), hiddenChips(c, line, v)));
+  h('div', { class: 'line-main' }, lineBody(c, line, v, false), metaChips(line), hiddenChips(c, line, v)),
+  h('button', {
+    class: 'open-full', type: 'button', 'aria-label': 'Open full view',
+    onClick: (e) => { e.stopPropagation(); go(`#/will/${c.w}/line/${line.id}`); }
+  }, icon('expand')));
   return card;
 }
 
@@ -1299,7 +1318,7 @@ function importSheet(c) {
       if (f.size > MAX_FILE_BYTES) { err.textContent = 'This file is larger than 1 MB. Split it into smaller files.'; return; }
       try {
         const { text, warning } = decodeCsvBytes(new Uint8Array(await f.arrayBuffer()));
-        const existing = c.lines.map((l) => ({ tab: TABS.includes(l.tab) ? l.tab : 'instructions', text: l.text || '' }));
+        const existing = c.lines.map((l) => ({ tab: TABS.includes(l.tab) ? l.tab : 'instructions', title: l.title || '', text: l.text || '' }));
         const p = planImport(text, { existing, assignees: c.accessPeople() });
         if (p.error) { err.textContent = p.error; return; }
         plan = p;
@@ -1341,11 +1360,12 @@ function importSheet(c) {
       h('ol', { class: 'plain-list' },
         step('Download the template.'),
         step('Fill one line per row in Excel. Tab is Instructions, Settlements or Suggestions; Status is Not started, In progress or Done; Assign to must be the email of you or someone on your People list.'),
+        step('Header is the short title shown in the list; Description holds the details. Fill at least one.'),
         step('Type phone numbers with + and spaces, e.g. +974 5555 1234, so Excel keeps them.'),
         step('Save as "CSV UTF-8 (Comma delimited)".'),
         step('Choose the file here.')),
       h('p', { class: 'note' }, 'To hide lines, import them first, then use Select → Hide.'),
-      h('a', { class: 'btn btn-secondary', href: 'import-template.csv?v=10', download: 'import-template.csv' }, 'Download template'),
+      h('a', { class: 'btn btn-secondary', href: 'import-template.csv?v=11', download: 'import-template.csv' }, 'Download template'),
       h('label', { class: 'field' }, h('span', { class: 'label' }, 'CSV file'), file),
       err,
       preview,
@@ -1373,6 +1393,7 @@ export function lineScreen(root, c, lineId) {
   mount(root, c, (el) => {
     const header = h('div');
     const lineBox = h('div');
+    const statusBox = h('div');
     const commentsBox = h('div', { class: 'comments', 'aria-live': 'polite' });
     let comments = [];
     let commentsReady = false;
@@ -1391,24 +1412,30 @@ export function lineScreen(root, c, lineId) {
         return;
       }
       const v = c.viewOf(l);
-      const canStatus = !c.readOnly && (c.canEdit || c.assignCat(v) === 'me');
-      const parts = [readOnlyBanner(c), h('div', { class: 'card line-detail' }, lineBody(c, l, v, true), metaChips(l), hiddenChips(c, l, v),
-        l.statusByName ? h('p', { class: 'muted small' }, `Status set by ${l.statusByName}${l.statusAt ? ' · ' + fmtTime(l.statusAt) : ''}`) : null)];
-      if (canStatus) {
-        parts.push(h('div', { class: 'card' }, h('h2', { class: 'card-title' }, 'Status'),
-          h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': 'Status' },
+      const parts = [readOnlyBanner(c), h('div', { class: 'card line-detail' }, lineBody(c, l, v, true), metaChips(l, false), hiddenChips(c, l, v))];
+      if (c.canWrite) {
+        parts.push(h('div', { class: 'btn-row' }, h('button', { class: 'btn btn-secondary', type: 'button', onClick: () => go(`#/will/${c.w}/edit/${l.id}`) }, 'Edit line')));
+      }
+      lineBox.replaceChildren(...parts.filter(Boolean));
+    };
+
+    // Last on the page, below the comments: the segmented control when allowed, else the status read-only.
+    const drawStatus = () => {
+      const l = line();
+      if (!l) { statusBox.replaceChildren(); return; }
+      const canStatus = !c.readOnly && (c.canEdit || c.assignCat(c.viewOf(l)) === 'me');
+      statusBox.replaceChildren(h('div', { class: 'card' }, h('h2', { class: 'card-title' }, 'Status'),
+        canStatus
+          ? h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': 'Status' },
             Object.keys(STATUS_LABEL).map((s) => h('button', {
               class: 'seg' + (l.status === s ? ' active' : ''), type: 'button', role: 'radio', 'aria-checked': String(l.status === s),
               onClick: async (e) => {
                 if (l.status === s) return;
                 try { await busy(e.currentTarget, null, () => c.setStatus(l, s)); toast(`Marked as ${STATUS_LABEL[s]}.`); } catch (err) { toastError(err); }
               }
-            }, STATUS_LABEL[s])))));
-      }
-      if (c.canWrite) {
-        parts.push(h('div', { class: 'btn-row' }, h('button', { class: 'btn btn-secondary', type: 'button', onClick: () => go(`#/will/${c.w}/edit/${l.id}`) }, 'Edit line')));
-      }
-      lineBox.replaceChildren(...parts.filter(Boolean));
+            }, STATUS_LABEL[s])))
+          : h('div', { class: 'chips' }, statusChip(l)),
+        l.statusByName ? h('p', { class: 'muted small' }, `Status set by ${l.statusByName}${l.statusAt ? ' · ' + fmtTime(l.statusAt) : ''}`) : null));
     };
 
     const drawComments = () => {
@@ -1447,8 +1474,8 @@ export function lineScreen(root, c, lineId) {
       } catch (err) { toastError(err); }
     });
 
-    el.append(header, h('main', { class: 'page' }, lineBox, h('h2', { class: 'section-title' }, icon('comment'), 'Comments'), commentsBox, c.readOnly ? null : composer));
-    drawHeader(); drawLine(); drawComments();
+    el.append(header, h('main', { class: 'page' }, lineBox, h('h2', { class: 'section-title' }, icon('comment'), 'Comments'), commentsBox, c.readOnly ? null : composer, statusBox));
+    drawHeader(); drawLine(); drawComments(); drawStatus();
 
     const unsub = onSnapshot(query(collection(db, 'wills', c.w, 'lines', lineId, 'comments'), orderBy('at')), (s) => {
       comments = s.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }));
@@ -1457,7 +1484,7 @@ export function lineScreen(root, c, lineId) {
     }, (e) => { console.warn(e); commentsReady = true; drawComments(); });
 
     return {
-      update: () => { drawHeader(); drawLine(); drawComments(); },
+      update: () => { drawHeader(); drawLine(); drawComments(); drawStatus(); },
       destroy: () => unsub()
     };
   });
@@ -1530,7 +1557,8 @@ function buildEditForm(c, line, vals, tabParam, backHash, base) {
   };
   drawSegs();
 
-  const text = h('textarea', { class: 'input', rows: '5', maxlength: '5000', value: vals.text, placeholder: 'What should happen?' });
+  const title = h('input', { class: 'input', type: 'text', maxlength: '200', value: vals.title, autocomplete: 'off', placeholder: 'Short title shown in the list' });
+  const text = h('textarea', { class: 'input', rows: '5', maxlength: '5000', value: vals.text, placeholder: 'Details' });
   const cName = h('input', { class: 'input', type: 'text', maxlength: '200', value: vals.contactName, autocomplete: 'off', placeholder: 'e.g. Ahmed (lawyer)' });
   const cNum = h('input', { class: 'input', type: 'tel', maxlength: '100', value: vals.contactNumber, autocomplete: 'off', placeholder: 'e.g. +974 5555 1234' });
   const people = c.accessPeople();
@@ -1553,7 +1581,8 @@ function buildEditForm(c, line, vals, tabParam, backHash, base) {
     hiddenNote,
     h('div', { class: 'field' }, h('span', { class: 'label' }, 'Tab'), tabSeg),
     kindField,
-    field('Line text', text),
+    field('Header', title),
+    field('Description', text),
     field('Contact name', cName),
     field('Contact number', cNum),
     canPickContact() ? contactPickButton(cName, cNum) : null,
@@ -1567,11 +1596,13 @@ function buildEditForm(c, line, vals, tabParam, backHash, base) {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     err.textContent = '';
+    const ti = title.value.trim();
     const t = text.value.trim();
-    if (!t) { err.textContent = 'Write the line text.'; text.focus(); return; }
+    if (!ti && !t) { err.textContent = 'Write a header or a description.'; title.focus(); return; }
     const person = people.find((p) => p.email === assign.value);
     const data = {
       tab, kind,
+      title: ti,
       text: t,
       contactName: cName.value.trim(),
       contactNumber: cNum.value.trim(),
