@@ -545,13 +545,15 @@ a { color: var(--link); }
 .line-text.line-title { font-weight: 700; }
 .line-text.line-one { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .line-text.big + .line-desc { margin-top: -2px; }
-.open-full {
+.line-text.line-full { white-space: pre-wrap; font-weight: 400; color: var(--text); }
+.line-text.line-title + .line-full { margin-top: -2px; }
+.row-toggle {
   flex: 0 0 auto; align-self: flex-start; width: 40px; height: 40px; margin: -8px -4px 0 -4px;
   display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: var(--radius);
   background: transparent; color: var(--icon); cursor: pointer;
 }
-.open-full:hover { background: var(--chip-bg); }
-.open-full .ic { width: 18px; height: 18px; }
+.row-toggle:hover { background: var(--chip-bg); }
+.row-toggle .ic { width: 20px; height: 20px; }
 .sel-box {
   width: 24px; height: 24px; border-radius: 4px; border: 2px solid var(--line-strong); flex: 0 0 auto; margin-top: 2px;
   display: inline-flex; align-items: center; justify-content: center; color: var(--on-primary);

@@ -1,19 +1,19 @@
 import {
   db, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, query, orderBy, limit,
   onSnapshot, writeBatch, serverTimestamp, increment
-} from './fb.js?v=11';
+} from './fb.js?v=12';
 import {
   h, icon, chip, go, toast, toastError, busy, openSheet, confirmSheet, askPassword, passwordField,
   fmtTime, fmtDate, toMillis, topBar, loadingView, messageCard, noAccessView, emptyState, friendlyError, cancelledError
-} from './ui.js?v=11';
-import { encryptPayload, decryptPayload } from './crypto.js?v=11';
-import { decodeCsvBytes, planImport, MAX_FILE_BYTES } from './csv.js?v=11';
-import { canPickContact, extractContact } from './contact-pick.js?v=11';
-import { lineHeading } from './linetext.js?v=11';
+} from './ui.js?v=12';
+import { encryptPayload, decryptPayload } from './crypto.js?v=12';
+import { decodeCsvBytes, planImport, MAX_FILE_BYTES } from './csv.js?v=12';
+import { canPickContact, extractContact } from './contact-pick.js?v=12';
+import { lineHeading } from './linetext.js?v=12';
 import {
   session, onLeave, cleanEmail, firstName, plural, commitOps, BATCH, refreshApproval, notify, notifyMany, logAction,
   ROLE_LABEL, ROLE_CHIP
-} from './state.js?v=11';
+} from './state.js?v=12';
 
 const TABS = ['instructions', 'settlements', 'suggestions'];
 const TAB_LABEL = { instructions: 'Instructions', settlements: 'Settlements', suggestions: 'Suggestions' };
@@ -97,7 +97,7 @@ class WillCtx {
     this.parts = new Map();
     this.unsubs = [];
     this.listeners = new Set();
-    this.ui = { filter: 'all', selecting: false, selected: new Set() };
+    this.ui = { filter: 'all', selecting: false, selected: new Set(), expanded: new Set() };
     this.unlockTried = false;
     this.approvalFailed = false;
     this.touched = false;
@@ -990,10 +990,9 @@ function statusChip(line) {
   return chip(STATUS_LABEL[line.status] || 'Not started', STATUS_CHIP[line.status] || 'chip-ns');
 }
 
-// withStatus false: the full view shows the status in its own card at the end.
-function metaChips(line, withStatus = true) {
+// Status is not shown here: list rows show only the assignee, and the full view has its own Status card at the end.
+function metaChips(line) {
   const kids = [
-    withStatus ? statusChip(line) : null,
     line.tab === 'settlements' && line.kind ? chip(line.kind === 'mandatory' ? 'Mandatory' : 'Optional', line.kind === 'mandatory' ? 'chip-mand' : 'chip-opt') : null,
     line.commentCount > 0 ? h('span', { class: 'comment-count', 'aria-label': plural(line.commentCount, 'comment') }, icon('comment'), String(line.commentCount)) : null
   ].filter(Boolean);
@@ -1001,13 +1000,19 @@ function metaChips(line, withStatus = true) {
 }
 
 // List rows show only the heading (Header, else the first Description line); the full view shows both.
-function lineBody(c, line, v, big) {
+// open: a list row expanded with its arrow shows the Header and the whole Description. Never set for a locked hidden line.
+function lineBody(c, line, v, big, open = false) {
   const out = [];
   if (v.parts.line && v.textState !== 'open') out.push(wholeHidden(c, line, v, v.parts.line, !big));
   else {
-    if (!big) {
+    if (!big && !open) {
       const hd = lineHeading(v.title, v.text);
       out.push(h('p', { class: 'line-text ' + (hd.fallback ? 'line-one' : 'line-title') }, hd.text || '(No text)'));
+    } else if (!big) {
+      const hd = lineHeading(v.title, v.text);
+      if (!hd.fallback) out.push(h('p', { class: 'line-text line-title' }, hd.text));
+      if (v.text.trim()) out.push(h('p', { class: 'line-text line-full' }, v.text));
+      else if (hd.fallback) out.push(h('p', { class: 'line-text line-one' }, '(No text)'));
     } else if (v.title) {
       out.push(h('p', { class: 'line-text big' }, v.title));
       if (v.text) out.push(h('p', { class: 'line-text line-desc' }, v.text));
@@ -1023,6 +1028,9 @@ function lineCard(c, line) {
   const v = c.viewOf(line);
   const sel = c.ui.selecting;
   const selected = c.ui.selected.has(line.id);
+  // No arrow while the whole line is hidden from this viewer, so expanding can never show more than the row does.
+  const locked = !!(v.parts.line && v.textState !== 'open');
+  const open = !locked && c.ui.expanded.has(line.id);
   const onActivate = () => {
     if (c.ui.selecting) {
       if (selected) c.ui.selected.delete(line.id); else c.ui.selected.add(line.id);
@@ -1038,11 +1046,19 @@ function lineCard(c, line) {
     onKeydown: (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === card) { e.preventDefault(); onActivate(); } }
   },
   sel ? h('span', { class: 'sel-box' + (selected ? ' on' : ''), 'aria-hidden': 'true' }, selected ? icon('check') : null) : null,
-  h('div', { class: 'line-main' }, lineBody(c, line, v, false), metaChips(line), hiddenChips(c, line, v)),
-  h('button', {
-    class: 'open-full', type: 'button', 'aria-label': 'Open full view',
-    onClick: (e) => { e.stopPropagation(); go(`#/will/${c.w}/line/${line.id}`); }
-  }, icon('expand')));
+  h('div', { class: 'line-main' }, lineBody(c, line, v, false, open), metaChips(line), hiddenChips(c, line, v)),
+  locked ? null : h('button', {
+    class: 'row-toggle', type: 'button', 'aria-expanded': String(open), 'aria-label': open ? 'Hide details' : 'Show details',
+    onClick: (e) => {
+      e.stopPropagation();
+      if (open) c.ui.expanded.delete(line.id); else c.ui.expanded.add(line.id);
+      // Redraw just this row in place (keeps scroll and keyboard focus); later re-renders read c.ui.expanded.
+      const fresh = lineCard(c, line);
+      card.replaceWith(fresh);
+      const t = fresh.querySelector('.row-toggle');
+      if (t) t.focus({ preventScroll: true });
+    }
+  }, icon(open ? 'chevronUp' : 'chevronDown')));
   return card;
 }
 
@@ -1365,7 +1381,7 @@ function importSheet(c) {
         step('Save as "CSV UTF-8 (Comma delimited)".'),
         step('Choose the file here.')),
       h('p', { class: 'note' }, 'To hide lines, import them first, then use Select → Hide.'),
-      h('a', { class: 'btn btn-secondary', href: 'import-template.csv?v=11', download: 'import-template.csv' }, 'Download template'),
+      h('a', { class: 'btn btn-secondary', href: 'import-template.csv?v=12', download: 'import-template.csv' }, 'Download template'),
       h('label', { class: 'field' }, h('span', { class: 'label' }, 'CSV file'), file),
       err,
       preview,
@@ -1412,7 +1428,7 @@ export function lineScreen(root, c, lineId) {
         return;
       }
       const v = c.viewOf(l);
-      const parts = [readOnlyBanner(c), h('div', { class: 'card line-detail' }, lineBody(c, l, v, true), metaChips(l, false), hiddenChips(c, l, v))];
+      const parts = [readOnlyBanner(c), h('div', { class: 'card line-detail' }, lineBody(c, l, v, true), metaChips(l), hiddenChips(c, l, v))];
       if (c.canWrite) {
         parts.push(h('div', { class: 'btn-row' }, h('button', { class: 'btn btn-secondary', type: 'button', onClick: () => go(`#/will/${c.w}/edit/${l.id}`) }, 'Edit line')));
       }

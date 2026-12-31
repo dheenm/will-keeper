@@ -23,7 +23,7 @@ Static files only (GitHub Pages, no build step). Firebase Auth (Google) + Cloud 
 | `manifest.webmanifest` | Install-to-home-screen manifest |
 | `icons/` | Home-screen icons (`icon-192.png`, `icon-512.png`, `apple-touch-icon.png`); binary, so they are uploaded through the GitHub website |
 
-When you change any `.js`/`.css` file, bump the `?v=` number (currently `?v=11`) in `index.html` and in every `import … from './x.js?v=11'` so phones fetch the new version.
+When you change any `.js`/`.css` file, bump the `?v=` number (currently `?v=12`) in `index.html` and in every `import … from './x.js?v=12'` so phones fetch the new version.
 
 The version (`APP_VERSION` and `APP_DATE` in `state.js`) shows on the sign-in screen and at the bottom of Profile; bump `APP_VERSION` and the `?v=` number together on every release.
 
