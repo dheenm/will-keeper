@@ -12,12 +12,17 @@ service cloud.firestore {
     function personPath(w, e) { return /databases/$(database)/documents/wills/$(w)/people/$(e); }
     function confPath(w, e) { return /databases/$(database)/documents/wills/$(w)/confirmations/$(e); }
     function sealedPath(w, l, p) { return /databases/$(database)/documents/wills/$(w)/lines/$(l)/sealed/$(p); }
+    function isAdmin() { return signedIn() && request.auth.uid == 'X235had9uTa2a9YU1jWU92hLY8g2'; }
+    function isApproved() { return isAdmin() || exists(/databases/$(database)/documents/allowed/$(myEmail())); }
     function isOwner(w) { return signedIn() && request.auth.uid == w; }
+    function ownerCanWrite(w) { return isOwner(w) && isApproved(); }
     function isPerson(w) { return signedIn() && exists(personPath(w, myEmail())); }
     function isCoWill(w) { return isPerson(w) && get(personPath(w, myEmail())).data.role == 'cowill'; }
     function isTrusted(w) { return isPerson(w) && get(personPath(w, myEmail())).data.get('trusted', false) == true; }
     function canEdit(w) { return isOwner(w) || isCoWill(w); }
+    function canWrite(w) { return ownerCanWrite(w) || isCoWill(w); }
     function canView(w) { return isOwner(w) || isPerson(w); }
+    function canPost(w) { return ownerCanWrite(w) || isPerson(w); }
     function willUnlocked(w) { return get(willPath(w)).data.get('unlocked', false) == true; }
     function onlyChanged(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
     function str(s, max) { return s is string && s.size() <= max; }
@@ -41,14 +46,41 @@ service cloud.firestore {
     function recipientHasAccess(w, e) {
       return getAfter(willPath(w)).data.ownerEmail == e || existsAfter(personPath(w, e));
     }
+    function validUser(d) {
+      return d.keys().hasOnly(['name', 'email', 'photo', 'notifyMode', 'notifyComments', 'notifyAssigned', 'createdAt'])
+        && str(d.get('name', ''), 200)
+        && str(d.get('email', ''), 320)
+        && str(d.get('photo', ''), 2048)
+        && d.get('notifyMode', 'every') in ['every', 'daily']
+        && d.get('notifyComments', true) is bool
+        && d.get('notifyAssigned', true) is bool;
+    }
 
     match /users/{uid} {
-      allow read, write: if signedIn() && request.auth.uid == uid;
+      allow read, delete: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn() && request.auth.uid == uid
+        && validUser(request.resource.data)
+        && request.resource.data.createdAt == request.time;
+      allow update: if signedIn() && request.auth.uid == uid
+        && validUser(request.resource.data)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['createdAt']);
+    }
+
+    match /allowed/{email} {
+      allow read: if isAdmin() || (signedIn() && myEmail() == email);
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['email', 'addedAt'])
+        && request.resource.data.email == email
+        && request.resource.data.addedAt == request.time
+        && str(request.resource.data.email, 320)
+        && request.resource.data.email.matches('.*@.*');
+      allow delete: if isAdmin();
     }
 
     match /access/{email}/wills/{w} {
       allow read: if signedIn() && (myEmail() == email || request.auth.uid == w);
-      allow create, update, delete: if isOwner(w);
+      allow create, update: if ownerCanWrite(w);
+      allow delete: if isOwner(w);
     }
 
     match /inbox/{email}/items/{id} {
@@ -60,18 +92,18 @@ service cloud.firestore {
         && request.resource.data.at == request.time
         && request.resource.data.read == false
         && str(request.resource.data.text, 300)
-        && canView(request.resource.data.willId)
+        && canPost(request.resource.data.willId)
         && recipientHasAccess(request.resource.data.willId, email);
     }
 
     match /wills/{w} {
       allow read: if canView(w);
-      allow create: if isOwner(w)
+      allow create: if ownerCanWrite(w)
         && request.resource.data.ownerUid == w
         && request.resource.data.ownerEmail == myEmail()
         && request.resource.data.unlocked == false;
       allow delete: if isOwner(w);
-      allow update: if (isOwner(w)
+      allow update: if (ownerCanWrite(w)
             && request.resource.data.ownerUid == w
             && request.resource.data.ownerEmail == resource.data.ownerEmail)
         || (isCoWill(w) && onlyChanged(['lastEditedByName', 'lastEditedByEmail', 'lastEditedAt', 'updatedAt']))
@@ -82,11 +114,11 @@ service cloud.firestore {
 
       match /people/{email} {
         allow read: if canEdit(w) || (signedIn() && myEmail() == email);
-        allow create: if isOwner(w)
+        allow create: if ownerCanWrite(w)
           && email != myEmail()
           && request.resource.data.email == email
           && request.resource.data.role in ['cowill', 'viewer'];
-        allow update: if (isOwner(w)
+        allow update: if (ownerCanWrite(w)
               && request.resource.data.email == email
               && request.resource.data.role in ['cowill', 'viewer'])
           || (signedIn() && myEmail() == email && onlyChanged(['name', 'lastSeenAt']));
@@ -104,7 +136,7 @@ service cloud.firestore {
 
       match /log/{id} {
         allow read, delete: if isOwner(w);
-        allow create: if canView(w)
+        allow create: if canPost(w)
           && request.resource.data.email == myEmail()
           && request.resource.data.at == request.time
           && str(request.resource.data.action, 40);
@@ -112,9 +144,9 @@ service cloud.firestore {
 
       match /lines/{l} {
         allow read: if canView(w);
-        allow create: if canEdit(w) && validLine(request.resource.data);
+        allow create: if canWrite(w) && validLine(request.resource.data);
         allow delete: if canEdit(w);
-        allow update: if (canEdit(w) && validLine(request.resource.data))
+        allow update: if (canWrite(w) && validLine(request.resource.data))
           || (isPerson(w)
               && onlyChanged(['status', 'statusByName', 'statusByEmail', 'statusAt'])
               && request.resource.data.status in ['not_started', 'in_progress', 'done']
@@ -131,17 +163,19 @@ service cloud.firestore {
             || (isPerson(w) && (resource.data.mode in ['tap', 'password']
                 || (resource.data.mode == 'only' && myEmail() in resource.data.visibleTo)
                 || willUnlocked(w)));
-          allow write: if canEdit(w) && part in ['line', 'contact', 'assignment'];
+          allow create, update: if canWrite(w) && part in ['line', 'contact', 'assignment'];
+          allow delete: if canEdit(w) && part in ['line', 'contact', 'assignment'];
         }
 
         match /sealed/{part} {
           allow read: if canEdit(w) || (isPerson(w) && willUnlocked(w));
-          allow write: if canEdit(w) && part in ['line', 'contact', 'assignment'];
+          allow create, update: if canWrite(w) && part in ['line', 'contact', 'assignment'];
+          allow delete: if canEdit(w) && part in ['line', 'contact', 'assignment'];
         }
 
         match /comments/{c} {
           allow read: if canView(w);
-          allow create: if canView(w)
+          allow create: if canPost(w)
             && request.resource.data.authorEmail == myEmail()
             && request.resource.data.at == request.time
             && str(request.resource.data.text, 2000)

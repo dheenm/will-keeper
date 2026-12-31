@@ -1,16 +1,16 @@
 import {
   auth, db, provider, signInWithPopup, onAuthStateChanged, signOut,
-  doc, getDoc, getDocs, setDoc, updateDoc, collection, query, orderBy, limit, onSnapshot, serverTimestamp
-} from './fb.js?v=2';
+  doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, query, orderBy, limit, onSnapshot, serverTimestamp
+} from './fb.js?v=3';
 import {
   h, icon, chip, avatar, go, setRouter, toast, toastError, busy, confirmSheet, closeAllSheets,
   fmtTime, fmtDay, dayKey, topBar, loadingView, emptyState
-} from './ui.js?v=2';
+} from './ui.js?v=3';
 import {
-  session, onSession, emitSession, onLeave, runLeave, cleanEmail, firstName, plural, commitOps,
-  PROFILE_DEFAULTS, ROLE_LABEL, ROLE_CHIP, profile, visibleInbox, unreadBadgeCount, unreadForWill
-} from './state.js?v=2';
-import { getCtx, releaseCtx, clearSecrets, willScreen, lineScreen, editScreen, peopleScreen, logScreen, imAlive } from './will.js?v=2';
+  session, onSession, emitSession, onLeave, runLeave, cleanEmail, firstName, plural, commitOps, BATCH,
+  ADMIN_UID, refreshApproval, PROFILE_DEFAULTS, ROLE_LABEL, ROLE_CHIP, profile, visibleInbox, unreadBadgeCount, unreadForWill
+} from './state.js?v=3';
+import { getCtx, releaseCtx, clearSecrets, willScreen, lineScreen, editScreen, peopleScreen, logScreen, imAlive } from './will.js?v=3';
 
 window.__wkReady = true;
 
@@ -39,15 +39,18 @@ function authError(e) {
 async function ensureUserDoc() {
   const ref = doc(db, 'users', session.uid);
   const s = await getDoc(ref);
+  // Sizes match the users/{uid} rule.
+  const name = session.myName.slice(0, 200);
+  const photo = session.photo.length <= 2048 ? session.photo : '';
   if (!s.exists()) {
-    const data = { name: session.myName, email: session.myEmail, photo: session.photo, ...PROFILE_DEFAULTS, createdAt: serverTimestamp() };
+    const data = { name, email: session.myEmail, photo, ...PROFILE_DEFAULTS, createdAt: serverTimestamp() };
     await setDoc(ref, data);
     session.profile = data;
   } else {
     session.profile = s.data();
     const upd = {};
-    if (session.profile.name !== session.myName) upd.name = session.myName;
-    if (session.profile.photo !== session.photo) upd.photo = session.photo;
+    if (session.profile.name !== name) upd.name = name;
+    if (session.profile.photo !== photo) upd.photo = photo;
     if (session.profile.email !== session.myEmail) upd.email = session.myEmail;
     if (Object.keys(upd).length) { await updateDoc(ref, upd); Object.assign(session.profile, upd); }
   }
@@ -57,7 +60,7 @@ async function refreshOwnerName() {
   try {
     const ref = doc(db, 'wills', session.uid);
     const s = await getDoc(ref);
-    if (s.exists() && s.data().ownerName !== session.myName) await updateDoc(ref, { ownerName: session.myName });
+    if (s.exists() && s.data().ownerName !== session.myName && await refreshApproval()) await updateDoc(ref, { ownerName: session.myName });
   } catch (e) { console.warn(e); }
 }
 
@@ -88,12 +91,14 @@ onAuthStateChanged(auth, async (user) => {
     session.myEmail = cleanEmail(user.email);
     session.myName = (user.displayName || '').trim() || session.myEmail.split('@')[0];
     session.photo = user.photoURL || '';
+    session.isAdmin = user.uid === ADMIN_UID;
+    session.isApproved = session.isAdmin ? true : null;
     try { await ensureUserDoc(); } catch (e) { console.warn(e); session.profile = session.profile || { ...PROFILE_DEFAULTS }; }
     startInbox();
     refreshOwnerName();
   } else {
     if (user) signOut(auth).catch(() => {});
-    Object.assign(session, { user: null, uid: '', myEmail: '', myName: '', photo: '', profile: null });
+    Object.assign(session, { user: null, uid: '', myEmail: '', myName: '', photo: '', isAdmin: false, isApproved: null, profile: null });
   }
   authKnown = true;
   emitSession();
@@ -133,7 +138,10 @@ function route() {
   releaseCtx();
   if (parts[0] === 'notifications') renderNotifications();
   else if (parts[0] === 'profile') renderProfile();
-  else renderHome();
+  else if (parts[0] === 'approved') {
+    if (session.isAdmin) renderApproved();
+    else { history.replaceState(null, '', '#/'); lastPath = ''; renderHome(); }
+  } else renderHome();
 }
 
 function releaseIfNotWill(parts) { if (parts[0] !== 'will') releaseCtx(); }
@@ -179,6 +187,7 @@ function renderLogin() {
     btn,
     err,
     h('p', { class: 'muted' }, 'Only people you invite can see your will.'),
+    h('p', { class: 'muted' }, 'Creating a will is by invitation.'),
     h('a', { class: 'link', href: '#/privacy' }, 'Privacy policy'),
     h('p', { class: 'muted small' }, 'Will Keeper is not a legal will.')));
 }
@@ -199,12 +208,33 @@ function renderHome() {
   let alive = true;
   onLeave(() => { alive = false; });
 
+  const drawInvite = () => {
+    const again = h('button', { class: 'btn btn-secondary', type: 'button' }, 'Check again');
+    again.addEventListener('click', async () => {
+      try {
+        const ok = await busy(again, 'Checking…', refreshApproval);
+        if (!alive) return;
+        if (ok) drawMine(null);
+        else { drawInvite(); toast("This account isn't approved yet."); }
+      } catch (e) { toastError(e); }
+    });
+    const unknown = session.isApproved === null;
+    mineBox.replaceChildren(
+      icon('lock', 'ic-xl hero-ic'),
+      h('h2', { class: 'hero-title' }, unknown ? "Couldn't check your invitation" : 'Creating a will is by invitation'),
+      ...(unknown
+        ? [h('p', { class: 'muted' }, 'Check your connection and try again.')]
+        : [h('p', { class: 'muted' }, 'Ask the app owner to approve this Google account:'), h('p', { class: 'select-all' }, session.myEmail)]),
+      again);
+  };
+
   const drawMine = (will) => {
+    if (!will && session.isApproved !== true) { drawInvite(); return; }
     if (will) {
       mineBox.replaceChildren(
         icon('doc', 'ic-xl hero-ic'),
         h('button', { class: 'btn btn-primary btn-big', type: 'button', onClick: () => go(`#/will/${session.uid}`) }, 'Show my will'),
-        will.lastEditedByName ? h('p', { class: 'muted small' }, `Last edited by ${will.lastEditedByName}${will.lastEditedAt ? ' · ' + fmtTime(will.lastEditedAt) : ''}`) : null);
+        ...(will.lastEditedByName ? [h('p', { class: 'muted small' }, `Last edited by ${will.lastEditedByName}${will.lastEditedAt ? ' · ' + fmtTime(will.lastEditedAt) : ''}`)] : []));
     } else {
       const create = h('button', { class: 'btn btn-primary btn-big', type: 'button' }, 'Create my will');
       create.addEventListener('click', async () => {
@@ -254,8 +284,9 @@ function renderHome() {
   };
   onLeave(onSession(drawShared));
 
-  getDoc(doc(db, 'wills', session.uid))
-    .then((s) => { if (alive) drawMine(s.exists() ? s.data({ serverTimestamps: 'estimate' }) : null); })
+  const approval = refreshApproval().catch((e) => console.warn(e));
+  Promise.all([getDoc(doc(db, 'wills', session.uid)), approval])
+    .then(([s]) => { if (alive) drawMine(s.exists() ? s.data({ serverTimestamps: 'estimate' }) : null); })
     .catch((e) => { if (alive) { mineBox.replaceChildren(h('p', { class: 'muted' }, "Couldn't load your will. Check your connection and reload.")); toastError(e); } });
 
   getDocs(collection(db, 'access', session.myEmail, 'wills'))
@@ -289,7 +320,7 @@ function openItem(it) {
 
 function itemRow(it) {
   const attention = it.type === 'confirm' || it.type === 'unlocked';
-  const ownerAlive = attention && it.willId === session.uid;
+  const ownerAlive = attention && it.willId === session.uid && session.isApproved === true;
   return h('div', { class: 'notif' + (it.read ? '' : ' unread') + (attention ? ' attention' : ''), role: 'link', tabindex: '0',
     onClick: () => openItem(it),
     onKeydown: (e) => { if (e.key === 'Enter') openItem(it); } },
@@ -385,6 +416,8 @@ function renderProfile() {
         h('h2', { class: 'card-title' }, icon('people'), 'Co-will'),
         cowillBox,
         h('p', { class: 'muted small' }, 'Confirmations needed to unlock: 3')),
+      session.isAdmin ? h('div', { class: 'card stack' },
+        h('button', { class: 'btn btn-secondary', type: 'button', onClick: () => go('#/approved') }, 'Who can create a will')) : null,
       h('div', { class: 'card stack' },
         h('button', { class: 'btn btn-secondary', type: 'button', onClick: () => go('#/privacy') }, 'Privacy policy'),
         h('button', { class: 'btn btn-ghost', type: 'button', onClick: async () => {
@@ -435,11 +468,12 @@ async function deleteMyWill() {
   const ops = [];
   const lines = await getDocs(collection(db, 'wills', w, 'lines'));
   for (const l of lines.docs) {
-    for (const sub of ['secret', 'sealed', 'comments']) {
+    // Comments first; a line and its hidden parts always go in the same batch.
+    for (const sub of ['comments', 'secret', 'sealed']) {
       const s = await getDocs(collection(db, 'wills', w, 'lines', l.id, sub));
-      s.forEach((d) => ops.push({ t: 'delete', ref: d.ref }));
+      s.forEach((d) => ops.push({ t: 'delete', g: sub === 'comments' ? null : l.id, ref: d.ref }));
     }
-    ops.push({ t: 'delete', ref: l.ref });
+    ops.push({ t: 'delete', g: l.id, ref: l.ref });
   }
   const people = await getDocs(collection(db, 'wills', w, 'people'));
   people.forEach((d) => {
@@ -451,7 +485,72 @@ async function deleteMyWill() {
     s.forEach((d) => ops.push({ t: 'delete', ref: d.ref }));
   }
   ops.push({ t: 'delete', ref: doc(db, 'wills', w) });
-  await commitOps(ops, 400);
+  await commitOps(ops, BATCH.deletes);
+}
+
+/* ---------------- who can create a will (admin) ---------------- */
+function renderApproved() {
+  const email = h('input', { class: 'input', type: 'email', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'name@gmail.com', inputmode: 'email' });
+  const err = h('p', { class: 'field-error', role: 'alert' });
+  const btn = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Approve');
+  const form = h('form', { class: 'card stack' },
+    h('h2', { class: 'card-title' }, 'Approve someone'),
+    h('label', { class: 'field' }, h('span', { class: 'label' }, 'Google email'), email),
+    err,
+    btn,
+    h('p', { class: 'muted small' }, 'People on this list can create their own will. Anyone invited to a will can still view it without being on this list. Use the exact Google email address.'));
+  const listBox = h('div', {}, loadingView());
+  appEl.append(
+    topBar({ back: '#/profile', title: 'Who can create a will' }),
+    h('main', { class: 'page' }, form, h('h2', { class: 'section-title' }, icon('people'), 'Approved'), listBox));
+
+  let items = null;
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    err.textContent = '';
+    const em = cleanEmail(email.value);
+    if (em.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) { err.textContent = 'Enter a valid email address.'; return; }
+    if (em === session.myEmail) { err.textContent = "That's your own email. You are always approved."; return; }
+    if (items && items.some((x) => x.id === em)) { err.textContent = 'This email is already approved.'; return; }
+    try {
+      let dup = false;
+      await busy(btn, 'Approving…', async () => {
+        const ref = doc(db, 'allowed', em);
+        if ((await getDoc(ref)).exists()) { dup = true; return; }
+        await setDoc(ref, { email: em, addedAt: serverTimestamp() });
+      });
+      if (dup) { err.textContent = 'This email is already approved.'; return; }
+      email.value = '';
+      toast(`Approved ${em}.`);
+    } catch (ex) { toastError(ex); }
+  });
+
+  const row = (x) => {
+    const rm = h('button', { class: 'btn btn-small btn-danger-ghost', type: 'button' }, 'Remove');
+    rm.addEventListener('click', async () => {
+      const ok = await confirmSheet({
+        title: `Remove ${x.email}?`,
+        text: 'They will no longer be able to create a will or change their own will. They can still view or delete a will they already have, and wills they are invited to are not affected.',
+        ok: 'Remove', danger: true
+      });
+      if (!ok) return;
+      try { await busy(rm, 'Removing…', () => deleteDoc(x.ref)); toast('Removed.'); } catch (ex) { toastError(ex); }
+    });
+    return h('div', { class: 'card person' },
+      h('div', { class: 'person-head' },
+        h('div', { class: 'person-names' },
+          h('strong', {}, x.email),
+          x.addedAt ? h('span', { class: 'muted small' }, `Approved ${fmtTime(x.addedAt)}`) : null),
+        rm));
+  };
+  const draw = () => {
+    if (!items.length) { listBox.replaceChildren(emptyState('No one is approved yet.', 'You can always create a will yourself.')); return; }
+    listBox.replaceChildren(h('div', { class: 'list' }, items.map(row)));
+  };
+  onLeave(onSnapshot(query(collection(db, 'allowed'), orderBy('addedAt', 'desc')), (s) => {
+    items = s.docs.map((d) => ({ id: d.id, ref: d.ref, ...d.data({ serverTimestamps: 'estimate' }) }));
+    draw();
+  }, (e) => { listBox.replaceChildren(h('p', { class: 'muted' }, "Couldn't load the list.")); toastError(e); }));
 }
 
 /* ---------------- privacy ---------------- */
@@ -463,9 +562,11 @@ function renderPrivacy() {
       h('div', { class: 'card' },
         h('p', { class: 'muted small' }, 'Plain-language summary. Last updated: 31 December 2026.'),
         sec('What Will Keeper is',
-          'Will Keeper is a small personal app for writing down what should happen when you die and sharing it with people you trust. It is not a legal will and does not replace one made with a lawyer or notary.'),
+          'Will Keeper is a small personal app for writing down what should happen when you die and sharing it with people you trust. It is not a legal will and does not replace one made with a lawyer or notary.',
+          'Creating a will is by invitation.'),
         sec('What is stored',
           'From your Google account: your name, email address and profile photo.',
+          'If the app owner approves you to create a will: your email address and when you were approved.',
           'What you and the people you invite write: will lines (instructions, settlements, suggestions), contacts, assignments and statuses, comments, passing confirmations, an access log (who opened the will, revealed hidden parts, commented or changed things, and when), and in-app notifications.',
           'For lines hidden with a password, the hidden part is encrypted in your browser before it is saved. The password itself is never stored or sent anywhere. A readable copy is kept for the owner and co-wills, and for everyone with access once the will is unlocked.'),
         sec('Where it is stored',

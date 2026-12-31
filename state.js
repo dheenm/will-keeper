@@ -1,5 +1,5 @@
-import { db, doc, setDoc, collection, writeBatch, serverTimestamp } from './fb.js?v=2';
-import { dayKey } from './ui.js?v=2';
+import { db, doc, getDoc, setDoc, collection, writeBatch, serverTimestamp } from './fb.js?v=3';
+import { dayKey } from './ui.js?v=3';
 
 export const session = {
   user: null,
@@ -7,10 +7,15 @@ export const session = {
   myEmail: '',
   myName: '',
   photo: '',
+  isAdmin: false,
+  isApproved: null,
   profile: null,
   inbox: [],
   inboxUnsub: null
 };
+
+// The app owner (Dheen). Must match isAdmin() in firestore.rules.
+export const ADMIN_UID = 'X235had9uTa2a9YU1jWU92hLY8g2';
 
 export const PROFILE_DEFAULTS = { notifyMode: 'every', notifyComments: true, notifyAssigned: true };
 
@@ -41,12 +46,59 @@ export function firstName(name, email) {
 
 export function plural(n, one, many) { return `${n} ${n === 1 ? one : (many || one + 's')}`; }
 
+/* ---------- approval (invite-only will creation) ---------- */
+// Re-reads allowed/{myEmail} (the admin never reads it). Throws if the read fails.
+export async function refreshApproval() {
+  const uid = session.uid;
+  if (!uid) return false;
+  if (session.isAdmin) { session.isApproved = true; return true; }
+  const s = await getDoc(doc(db, 'allowed', session.myEmail));
+  if (session.uid !== uid) return false;
+  session.isApproved = s.exists();
+  return session.isApproved;
+}
+
 /* ---------- writes ---------- */
-// Commits ops in order, max `size` writes per batch. Non-owners must use 3 (rules lookup limit).
-export async function commitOps(ops, size) {
-  for (let i = 0; i < ops.length; i += size) {
+// Batch sizes, from the rules' limit of 20 document lookups per batched write:
+// owner creates/updates cost 1 lookup each, owner deletes none; co-will writes cost up to 3.
+export const BATCH = { owner: 15, cowill: 3, deletes: 400 };
+
+// Ops: { t: 'set'|'update'|'delete', ref, data, g }. Ops sharing a group key `g` (one line plus its
+// secret/sealed docs) must be contiguous and are never split across batches; a group larger than
+// the limit goes alone in its own batch. A batch with any set/update holds at most `size` ops;
+// a deletes-only batch at most `deleteSize`.
+export function planBatches(ops, size, deleteSize = size) {
+  const groups = [];
+  const seen = new Set();
+  for (const o of ops) {
+    const last = groups[groups.length - 1];
+    if (o.g != null && last && last.g === o.g) { last.ops.push(o); continue; }
+    if (o.g != null) {
+      if (seen.has(o.g)) throw new Error(`commitOps: group ${o.g} is not contiguous`);
+      seen.add(o.g);
+    }
+    groups.push({ g: o.g, ops: [o] });
+  }
+  const batches = [];
+  let cur = [];
+  let curWrites = false;
+  for (const grp of groups) {
+    if (grp.ops.length > 500) throw new Error('commitOps: group too large for one batch');
+    const gWrites = grp.ops.some((o) => o.t !== 'delete');
+    const limit = curWrites || gWrites ? size : deleteSize;
+    if (cur.length && cur.length + grp.ops.length > limit) { batches.push(cur); cur = []; curWrites = false; }
+    cur = cur.concat(grp.ops);
+    curWrites = curWrites || gWrites;
+  }
+  if (cur.length) batches.push(cur);
+  return batches;
+}
+
+// Commits ops in order, batch by batch (see planBatches).
+export async function commitOps(ops, size, deleteSize = size) {
+  for (const batch of planBatches(ops, size, deleteSize)) {
     const b = writeBatch(db);
-    for (const o of ops.slice(i, i + size)) {
+    for (const o of batch) {
       if (o.t === 'set') b.set(o.ref, o.data);
       else if (o.t === 'update') b.update(o.ref, o.data);
       else b.delete(o.ref);

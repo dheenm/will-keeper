@@ -9,7 +9,7 @@ Static files only (GitHub Pages, no build step). Firebase Auth (Google) + Cloud 
 |---|---|
 | `index.html` | App shell, PWA meta tags, 15 s load-failure fallback |
 | `styles.css` | Slate-and-teal theme, mobile-first |
-| `app.js` | Entry module: auth, router, Login, Home, Notifications, Profile, Privacy |
+| `app.js` | Entry module: auth, router, Login, Home, Notifications, Profile, Who can create a will (admin), Privacy |
 | `will.js` | Will screen, line details, add/edit line, hide/unhide/assign, people & unlock, access log |
 | `state.js` | Session state, notifications/log writers, batched writes |
 | `ui.js` | Safe DOM helper, icons, sheets, toasts, time formatting |
@@ -18,7 +18,7 @@ Static files only (GitHub Pages, no build step). Firebase Auth (Google) + Cloud 
 | `firestore.rules` | Security rules (the real access control) |
 | `manifest.webmanifest` | Install-to-home-screen manifest |
 
-When you change any `.js`/`.css` file, bump the `?v=` number (currently `?v=2`) in `index.html` and in every `import … from './x.js?v=2'` so phones fetch the new version.
+When you change any `.js`/`.css` file, bump the `?v=` number (currently `?v=3`) in `index.html` and in every `import … from './x.js?v=3'` so phones fetch the new version.
 
 ## Data model (Firestore)
 - `users/{uid}` — profile + notification settings (private).
@@ -32,8 +32,16 @@ When you change any `.js`/`.css` file, bump the `?v=` number (currently `?v=2`) 
   - `log/{id}` — access log (owner-only).
 - `access/{email}/wills/{willId}` — "shared with me" index.
 - `inbox/{email}/items/{id}` — in-app notifications.
+- `allowed/{email}` — who may create a will (`email`, `addedAt`); only the admin can change it.
 
 Emails are trimmed and lowercased; a person's will id is their Firebase uid.
+
+## Invite-only
+Only the admin (Dheen, uid `X235had9uTa2a9YU1jWU92hLY8g2`, hard-coded as `ADMIN_UID` in `state.js` and in `isAdmin()` in `firestore.rules`) and approved people can create a will and change their own will. Anyone can still sign in and use wills they are invited to; invited people need no approval.
+
+To approve someone: sign in as Dheen → Profile → **Who can create a will** → type their exact Google email → **Approve**. To take approval away, tap **Remove** next to the email. A removed owner can still view and delete their own will but cannot change it.
+
+Any change to `firestore.rules` only takes effect after it is published again in the Firebase console (see below).
 
 ## Updating access rules
 Firebase console → Firestore Database → Rules → paste `firestore.rules` → Publish.

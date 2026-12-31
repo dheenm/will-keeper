@@ -1,16 +1,16 @@
 import {
   db, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, query, orderBy, limit,
   onSnapshot, writeBatch, serverTimestamp, increment
-} from './fb.js?v=2';
+} from './fb.js?v=3';
 import {
   h, icon, chip, go, toast, toastError, busy, openSheet, confirmSheet, askPassword, passwordField,
   fmtTime, fmtDate, toMillis, topBar, loadingView, messageCard, noAccessView, emptyState, friendlyError, cancelledError
-} from './ui.js?v=2';
-import { encryptPayload, decryptPayload } from './crypto.js?v=2';
+} from './ui.js?v=3';
+import { encryptPayload, decryptPayload } from './crypto.js?v=3';
 import {
-  session, onLeave, cleanEmail, firstName, plural, commitOps, notify, notifyMany, logAction,
+  session, onLeave, cleanEmail, firstName, plural, commitOps, BATCH, refreshApproval, notify, notifyMany, logAction,
   ROLE_LABEL, ROLE_CHIP
-} from './state.js?v=2';
+} from './state.js?v=3';
 
 const TABS = ['instructions', 'settlements', 'suggestions'];
 const TAB_LABEL = { instructions: 'Instructions', settlements: 'Settlements', suggestions: 'Suggestions' };
@@ -28,6 +28,7 @@ const NEEDED = 3;
 const LOAD_ERR = "Couldn't load the hidden parts of this line. Check your connection and try again.";
 const STALE_ERR = 'This line was changed by someone else. Please reopen it.';
 const RETRY_MS = 3000;
+const READ_ONLY_TEXT = 'You can no longer make changes. You can still view or delete your will.';
 
 const pwCache = new Map();       // "w|l|part" -> password (memory only, this session)
 const revealed = new Set();      // tap-revealed parts this session
@@ -95,14 +96,19 @@ class WillCtx {
     this.listeners = new Set();
     this.ui = { filter: 'all', selecting: false, selected: new Set() };
     this.unlockTried = false;
+    this.approvalFailed = false;
     this.touched = false;
     this.queued = false;
     this.start();
   }
 
+  // canEdit: sees everything (owner or co-will). canWrite: may also change things.
   get canEdit() { return this.role === 'owner' || this.role === 'cowill'; }
+  get readOnly() { return this.isOwner && session.isApproved !== true; }
+  get canWrite() { return this.role === 'cowill' || (this.role === 'owner' && !this.readOnly); }
   get ready() {
-    return this.willState === 'ok' && this.linesReady && this.role !== 'loading' && (!this.canEdit || this.peopleReady);
+    return this.willState === 'ok' && this.linesReady && this.role !== 'loading' && (!this.canEdit || this.peopleReady)
+      && (!this.isOwner || session.isApproved !== null);
   }
   get denied() { return this.willState === 'denied' || this.willState === 'missing' || this.role === 'none'; }
   get ownerFirst() { return firstName(this.will && this.will.ownerName, this.will && this.will.ownerEmail); }
@@ -155,8 +161,15 @@ class WillCtx {
       this.checkUnlock();
       this.emit();
     }, (e) => console.warn(e)));
-    if (this.isOwner) this.startPeople();
-    else {
+    if (this.isOwner) {
+      this.startPeople();
+      if (session.isApproved === null) {
+        refreshApproval().then(() => this.emit()).catch((e) => {
+          console.warn(e);
+          if (session.isApproved === null) { this.approvalFailed = true; this.emit(); }
+        });
+      }
+    } else {
       this.unsubs.push(onSnapshot(this.personRef(session.myEmail), (s) => {
         if (!s.exists()) { this.me = null; this.role = 'none'; this.stopPeople(); }
         else {
@@ -366,7 +379,7 @@ class WillCtx {
   stamp() {
     return { updatedAt: serverTimestamp(), updatedByName: session.myName, updatedByEmail: session.myEmail };
   }
-  commit(ops) { return commitOps(ops, this.isOwner ? 400 : 3); }
+  commit(ops) { return this.isOwner ? commitOps(ops, BATCH.owner, BATCH.deletes) : commitOps(ops, BATCH.cowill); }
 
   async loadedEntry(line) {
     let e = this.ensureParts(line);
@@ -403,7 +416,7 @@ class WillCtx {
     }
     return [
       {
-        t: 'set', ref: this.partRef(lineId, 'secret', p), data: {
+        t: 'set', g: lineId, ref: this.partRef(lineId, 'secret', p), data: {
           mode,
           visibleTo: mode === 'only' ? (visibleTo || []).map(cleanEmail) : [],
           payload: mode === 'password' ? null : payload,
@@ -411,12 +424,12 @@ class WillCtx {
           updatedAt: serverTimestamp()
         }
       },
-      { t: 'set', ref: this.partRef(lineId, 'sealed', p), data: { payload, assigneeEmail: payload.assigneeEmail || '', updatedAt: serverTimestamp() } }
+      { t: 'set', g: lineId, ref: this.partRef(lineId, 'sealed', p), data: { payload, assigneeEmail: payload.assigneeEmail || '', updatedAt: serverTimestamp() } }
     ];
   }
 
   partDeletes(lineId, p) {
-    return [{ t: 'delete', ref: this.partRef(lineId, 'secret', p) }, { t: 'delete', ref: this.partRef(lineId, 'sealed', p) }];
+    return [{ t: 'delete', g: lineId, ref: this.partRef(lineId, 'secret', p) }, { t: 'delete', g: lineId, ref: this.partRef(lineId, 'sealed', p) }];
   }
 
   // items: [{ line, part, enc }]. Asks once for the password; returns a checker.
@@ -499,7 +512,7 @@ class WillCtx {
       const newH = choice.line ? { line: mode } : { ...H };
       if (!choice.line) parts.forEach((p) => { newH[p] = mode; });
       for (const p of parts) ops.push(...await this.partOps(line.id, p, mode, payloadFor(p, v), { password, visibleTo }));
-      ops.push({ t: 'update', ref: this.lineRef(line.id), data: { ...publicFields(v, newH), hidden: newH, ...this.stamp() } });
+      ops.push({ t: 'update', g: line.id, ref: this.lineRef(line.id), data: { ...publicFields(v, newH), hidden: newH, ...this.stamp() } });
       if (choice.line) ['contact', 'assignment'].forEach((p) => { if (H[p]) ops.push(...this.partDeletes(line.id, p)); });
       done++;
     }
@@ -522,7 +535,7 @@ class WillCtx {
       const parts = hiddenParts(line);
       if (gate && parts.some((p) => H[p] === 'password' && !gate.has(line.id, p))) { skipped++; continue; }
       const v = await this.fullValues(line);
-      ops.push({ t: 'update', ref: this.lineRef(line.id), data: { ...publicFields(v, {}), hidden: {}, ...this.stamp() } });
+      ops.push({ t: 'update', g: line.id, ref: this.lineRef(line.id), data: { ...publicFields(v, {}), hidden: {}, ...this.stamp() } });
       parts.forEach((p) => ops.push(...this.partDeletes(line.id, p)));
       done++;
     }
@@ -561,9 +574,9 @@ class WillCtx {
           password: pwCache.get(pk(this.w, line.id, part)),
           visibleTo: (d.secret && d.secret.visibleTo) || []
         }));
-        ops.push({ t: 'update', ref: this.lineRef(line.id), data: { ...publicFields(v, H), ...this.stamp() } });
+        ops.push({ t: 'update', g: line.id, ref: this.lineRef(line.id), data: { ...publicFields(v, H), ...this.stamp() } });
       } else {
-        ops.push({ t: 'update', ref: this.lineRef(line.id), data: { assigneeEmail: email, assigneeName: name, ...this.stamp() } });
+        ops.push({ t: 'update', g: line.id, ref: this.lineRef(line.id), data: { assigneeEmail: email, assigneeName: name, ...this.stamp() } });
         if (email && email !== oldEmail) notifyLines.push(line);
       }
       done++;
@@ -628,18 +641,19 @@ class WillCtx {
       throw friendlyError(STALE_ERR);
     }
     data.hidden = cur.hidden || {};
-    ops.push({ t: 'update', ref: this.lineRef(line.id), data });
+    ops.push({ t: 'update', g: line.id, ref: this.lineRef(line.id), data });
     await this.commit(ops);
     return { id: line.id, assigneeChanged: form.assigneeEmail !== old.assigneeEmail && !!form.assigneeEmail, assignmentPublic: !H.line && !H.assignment };
   }
 
+  // Comments go first; the line and its hidden parts are deleted together in one batch.
   async deleteLine(line) {
     const ops = [];
-    for (const sub of ['secret', 'sealed', 'comments']) {
+    for (const sub of ['comments', 'secret', 'sealed']) {
       const s = await getDocs(collection(db, 'wills', this.w, 'lines', line.id, sub));
-      s.forEach((d) => ops.push({ t: 'delete', ref: d.ref }));
+      s.forEach((d) => ops.push({ t: 'delete', g: sub === 'comments' ? null : line.id, ref: d.ref }));
     }
-    ops.push({ t: 'delete', ref: this.lineRef(line.id) });
+    ops.push({ t: 'delete', g: line.id, ref: this.lineRef(line.id) });
     await this.commit(ops);
   }
 
@@ -793,7 +807,8 @@ export async function imAlive(w) {
     const confs = await getDocs(collection(db, 'wills', w, 'confirmations'));
     const ops = confs.docs.map((d) => ({ t: 'delete', ref: d.ref }));
     ops.push({ t: 'update', ref: doc(db, 'wills', w), data: { unlocked: false, unlockedAt: null, unlockedBy: [] } });
-    await commitOps(ops, 400);
+    // Confirmation deletes cost no rule lookups; the single will update costs 1.
+    await commitOps(ops, BATCH.deletes);
     toast('Reset done. Your will is locked again.');
     logAction(w, 'reset', '', "I'm alive — reset and locked again");
     const people = await getDocs(collection(db, 'wills', w, 'people'));
@@ -818,11 +833,11 @@ function mount(root, c, build) {
       if (inner && inner.destroy) inner.destroy();
       inner = null;
       root.replaceChildren(c.willState === 'missing' && c.isOwner
-        ? messageCard("You haven't created your will yet", 'Go back home and tap Create my will.', h('button', { class: 'btn btn-primary', type: 'button', onClick: () => go('#/') }, 'Home'))
+        ? messageCard("You haven't created your will yet", session.isApproved === false ? 'Creating a will is by invitation.' : 'Go back home and tap Create my will.', h('button', { class: 'btn btn-primary', type: 'button', onClick: () => go('#/') }, 'Home'))
         : noAccessView(session.myEmail));
       return;
     }
-    if (c.willState === 'error') {
+    if (c.willState === 'error' || c.approvalFailed) {
       root.replaceChildren(messageCard("Couldn't load this will", 'Check your internet connection and try again.',
         h('button', { class: 'btn btn-primary', type: 'button', onClick: () => { releaseCtx(); go(location.hash || '#/'); } }, 'Try again')));
       return;
@@ -988,17 +1003,24 @@ export function willScreen(root, c, tabParam) {
   });
 }
 
+function readOnlyBanner(c) {
+  return c.readOnly ? h('div', { class: 'banner warn', role: 'status' }, h('p', {}, READ_ONLY_TEXT)) : null;
+}
+
 function bannerBlock(c) {
   const out = [];
+  const alive = c.isOwner && !c.readOnly;
+  const ro = readOnlyBanner(c);
+  if (ro) out.push(ro);
   if (c.unlocked) {
     out.push(h('div', { class: 'banner attention', role: 'status' },
       h('p', {}, `Unlocked after ${NEEDED} confirmations on ${fmtDate(c.will.unlockedAt) || 'a recent date'}. Everything hidden is now visible.`),
-      c.isOwner ? h('button', { class: 'btn btn-attn', type: 'button', onClick: () => imAlive(c.w) }, "I'm alive — reset and lock again") : null));
+      alive ? h('button', { class: 'btn btn-attn', type: 'button', onClick: () => imAlive(c.w) }, "I'm alive — reset and lock again") : null));
   } else if (c.isOwner && c.confirmations.length) {
     const names = c.confirmations.map((x) => x.name || x.email || x.id).join(', ');
     out.push(h('div', { class: 'banner attention', role: 'status' },
       h('p', {}, `${names} confirmed your passing. ${c.confirmations.length} of ${NEEDED}.`),
-      h('button', { class: 'btn btn-attn', type: 'button', onClick: () => imAlive(c.w) }, "I'm alive — reset and lock again")));
+      alive ? h('button', { class: 'btn btn-attn', type: 'button', onClick: () => imAlive(c.w) }, "I'm alive — reset and lock again") : null));
   }
   return out;
 }
@@ -1028,10 +1050,12 @@ function confirmPill(c) {
 function buildWill(c, tab) {
   const out = [];
   const actions = [];
-  if (c.canEdit) {
+  if (c.canWrite) {
     actions.push(h('button', { class: 'pill', type: 'button', 'aria-pressed': String(c.ui.selecting), onClick: () => {
       c.ui.selecting = !c.ui.selecting; c.ui.selected.clear(); c.emit();
     } }, icon('check'), c.ui.selecting ? 'Done' : 'Select'));
+  }
+  if (c.canEdit) {
     actions.push(h('button', { class: 'pill', type: 'button', onClick: () => go(`#/will/${c.w}/people`) }, icon('people'), 'People'));
   }
   if (c.isOwner) actions.push(h('button', { class: 'pill', type: 'button', onClick: () => go(`#/will/${c.w}/log`) }, icon('doc'), 'Log'));
@@ -1039,7 +1063,7 @@ function buildWill(c, tab) {
   if (cp) actions.push(cp);
 
   out.push(topBar({ back: '#/', title: c.title, titleExtra: roleChip(c), sub: lastEdited(c.will) }));
-  const page = h('main', { class: 'page with-tabs' + (c.canEdit ? ' with-fab' : '') });
+  const page = h('main', { class: 'page with-tabs' + (c.canWrite ? ' with-fab' : '') });
   out.push(page);
   if (actions.length) page.append(h('div', { class: 'action-row' }, actions));
   page.append(...bannerBlock(c));
@@ -1058,7 +1082,7 @@ function buildWill(c, tab) {
   const shown = tabLines.filter((l, i) => c.ui.filter === 'all' || cats[i] === c.ui.filter);
   if (!tabLines.length) {
     page.append(emptyState(
-      c.canEdit ? `No lines yet. Tap + to add your first ${tab === 'instructions' ? 'instruction' : tab === 'settlements' ? 'settlement' : 'suggestion'}.` : 'Nothing here yet.',
+      c.canWrite ? `No lines yet. Tap + to add your first ${tab === 'instructions' ? 'instruction' : tab === 'settlements' ? 'settlement' : 'suggestion'}.` : 'Nothing here yet.',
       tab === 'settlements' ? 'Settlements are debts, payments or things to close — mark each one mandatory or optional.' : null));
   } else if (!shown.length) {
     page.append(emptyState('No lines match this filter.'));
@@ -1066,10 +1090,10 @@ function buildWill(c, tab) {
     page.append(h('div', { class: 'list' }, shown.map((l) => lineCard(c, l))));
   }
 
-  if (c.canEdit && !c.ui.selecting) {
+  if (c.canWrite && !c.ui.selecting) {
     out.push(h('button', { class: 'fab', type: 'button', 'aria-label': 'Add a line', onClick: () => go(`#/will/${c.w}/edit/new?tab=${tab}`) }, icon('plus')));
   }
-  if (c.ui.selecting) {
+  if (c.ui.selecting && c.canWrite) {
     const n = c.ui.selected.size;
     const selLines = () => c.lines.filter((l) => c.ui.selected.has(l.id));
     const need = (fn) => () => { if (!c.ui.selected.size) { toast('Select one or more lines first.'); return; } fn(selLines()); };
@@ -1223,8 +1247,8 @@ export function lineScreen(root, c, lineId) {
         return;
       }
       const v = c.viewOf(l);
-      const canStatus = c.canEdit || c.assignCat(v) === 'me';
-      const parts = [h('div', { class: 'card line-detail' }, lineBody(c, l, v, true), metaChips(l), hiddenChips(c, l, v),
+      const canStatus = !c.readOnly && (c.canEdit || c.assignCat(v) === 'me');
+      const parts = [readOnlyBanner(c), h('div', { class: 'card line-detail' }, lineBody(c, l, v, true), metaChips(l), hiddenChips(c, l, v),
         l.statusByName ? h('p', { class: 'muted small' }, `Status set by ${l.statusByName}${l.statusAt ? ' · ' + fmtTime(l.statusAt) : ''}`) : null)];
       if (canStatus) {
         parts.push(h('div', { class: 'card' }, h('h2', { class: 'card-title' }, 'Status'),
@@ -1237,10 +1261,10 @@ export function lineScreen(root, c, lineId) {
               }
             }, STATUS_LABEL[s])))));
       }
-      if (c.canEdit) {
+      if (c.canWrite) {
         parts.push(h('div', { class: 'btn-row' }, h('button', { class: 'btn btn-secondary', type: 'button', onClick: () => go(`#/will/${c.w}/edit/${l.id}`) }, 'Edit line')));
       }
-      lineBox.replaceChildren(...parts);
+      lineBox.replaceChildren(...parts.filter(Boolean));
     };
 
     const drawComments = () => {
@@ -1251,7 +1275,7 @@ export function lineScreen(root, c, lineId) {
         h('div', { class: 'comment-head' },
           h('strong', {}, cm.authorName || cm.authorEmail),
           h('span', { class: 'muted small' }, fmtTime(cm.at)),
-          (c.canEdit || cm.authorEmail === session.myEmail) && l ? h('button', { class: 'link-btn danger', type: 'button', onClick: async (e) => {
+          !c.readOnly && (c.canEdit || cm.authorEmail === session.myEmail) && l ? h('button', { class: 'link-btn danger', type: 'button', onClick: async (e) => {
             const btn = e.currentTarget;
             const ok = await confirmSheet({ title: 'Delete this comment?', ok: 'Delete', danger: true });
             if (!ok) return;
@@ -1279,7 +1303,7 @@ export function lineScreen(root, c, lineId) {
       } catch (err) { toastError(err); }
     });
 
-    el.append(header, h('main', { class: 'page' }, lineBox, h('h2', { class: 'section-title' }, icon('comment'), 'Comments'), commentsBox, composer));
+    el.append(header, h('main', { class: 'page' }, lineBox, h('h2', { class: 'section-title' }, icon('comment'), 'Comments'), commentsBox, c.readOnly ? null : composer));
     drawHeader(); drawLine(); drawComments();
 
     const unsub = onSnapshot(query(collection(db, 'wills', c.w, 'lines', lineId, 'comments'), orderBy('at')), (s) => {
@@ -1301,8 +1325,8 @@ export function lineScreen(root, c, lineId) {
 export function editScreen(root, c, lineId, tabParam) {
   mount(root, c, (el) => {
     const isNew = lineId === 'new';
-    if (!c.canEdit) {
-      el.append(messageCard("You can't edit this will", 'Only the owner and co-wills can add or change lines.',
+    if (!c.canWrite) {
+      el.append(messageCard("You can't edit this will", c.readOnly ? READ_ONLY_TEXT : 'Only the owner and co-wills can add or change lines.',
         h('button', { class: 'btn btn-primary', type: 'button', onClick: () => go(`#/will/${c.w}`) }, 'Back')));
       return {};
     }
@@ -1452,7 +1476,8 @@ export function peopleScreen(root, c) {
     el.append(topBar({ back: `#/will/${c.w}`, title: 'People & unlock', sub: c.title }));
     const page = h('main', { class: 'page' });
     el.append(page);
-    if (c.isOwner) page.append(inviteCard(c));
+    if (c.readOnly) page.append(readOnlyBanner(c));
+    else if (c.isOwner) page.append(inviteCard(c));
     const listBox = h('div');
     const unlockBox = h('div');
     page.append(listBox, unlockBox);
@@ -1503,7 +1528,7 @@ function peopleList(c) {
   }
   out.push(h('h2', { class: 'section-title' }, icon('people'), `People with access (${c.people.length})`));
   if (!c.people.length) {
-    out.push(emptyState('No one has access yet.', c.isOwner ? 'Invite your family or friends above by their Google email.' : null));
+    out.push(emptyState('No one has access yet.', c.isOwner && !c.readOnly ? 'Invite your family or friends above by their Google email.' : null));
     return out;
   }
   c.people.forEach((p) => {
@@ -1515,7 +1540,7 @@ function peopleList(c) {
       chip(ROLE_LABEL[p.role] || p.role, ROLE_CHIP[p.role]));
     const card = h('div', { class: 'card person' }, head);
     if (conf) card.append(h('p', { class: 'small attn-text' }, `Confirmed passing · ${fmtTime(conf.at)}`));
-    if (c.isOwner) {
+    if (c.isOwner && !c.readOnly) {
       const trustCb = h('input', { type: 'checkbox', class: 'switch', checked: !!p.trusted, 'aria-label': `Trusted to confirm: ${p.name || p.email}` });
       trustCb.addEventListener('change', async () => {
         trustCb.disabled = true;
@@ -1557,7 +1582,7 @@ function unlockCard(c) {
     h('p', {}, h('strong', {}, 'Trusted to confirm: '), trusted.length ? trusted.map((p) => p.name || p.email).join(', ') : 'No one yet'),
     h('p', {}, h('strong', {}, `${Math.min(n, NEEDED)} of ${NEEDED} confirmed`), c.unlocked ? ` · Unlocked on ${fmtDate(c.will.unlockedAt)}` : ''),
     n ? h('ul', { class: 'plain-list' }, c.confirmations.map((x) => h('li', {}, `${x.name || x.email || x.id} · ${fmtTime(x.at)}`))) : null,
-    c.isOwner && (n || c.unlocked) ? h('button', { class: 'btn btn-attn', type: 'button', onClick: () => imAlive(c.w) }, "I'm alive — reset and lock again") : null);
+    c.isOwner && !c.readOnly && (n || c.unlocked) ? h('button', { class: 'btn btn-attn', type: 'button', onClick: () => imAlive(c.w) }, "I'm alive — reset and lock again") : null);
 }
 
 /* =====================================================================

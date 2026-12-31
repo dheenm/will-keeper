@@ -411,3 +411,7 @@ input.switch:checked::after { transform: translateX(18px); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* invite-only */
+.hero-title { font-size: 18px; }
+.select-all { -webkit-user-select: all; user-select: all; font-weight: 600; overflow-wrap: anywhere; }
