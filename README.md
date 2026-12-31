@@ -19,7 +19,7 @@ Static files only (GitHub Pages, no build step). Firebase Auth (Google) + Cloud 
 | `manifest.webmanifest` | Install-to-home-screen manifest |
 | `icons/` | Home-screen icons (`icon-192.png`, `icon-512.png`, `apple-touch-icon.png`); binary, so they are uploaded through the GitHub website |
 
-When you change any `.js`/`.css` file, bump the `?v=` number (currently `?v=6`) in `index.html` and in every `import … from './x.js?v=6'` so phones fetch the new version.
+When you change any `.js`/`.css` file, bump the `?v=` number (currently `?v=7`) in `index.html` and in every `import … from './x.js?v=7'` so phones fetch the new version.
 
 The version (`APP_VERSION` and `APP_DATE` in `state.js`) shows on the sign-in screen and at the bottom of Profile; bump `APP_VERSION` and the `?v=` number together on every release.
 
@@ -35,14 +35,20 @@ The version (`APP_VERSION` and `APP_DATE` in `state.js`) shows on the sign-in sc
   - `log/{id}` — access log (owner-only).
 - `access/{email}/wills/{willId}` — "shared with me" index.
 - `inbox/{email}/items/{id}` — in-app notifications.
-- `allowed/{email}` — who may create a will (`email`, `addedAt`); only the admin can change it.
+- `allowed/{email}` — who may create a will (`email`, `addedAt`, `addedBy`); only admins can change it.
+- `requests/{email}` — pending access requests (`email`, `name`, `uid`, `at`); created by the requester, deleted by them or an admin.
 
 Emails are trimmed and lowercased; a person's will id is their Firebase uid.
 
-## Invite-only
-Only the admin (Dheen, uid `X235had9uTa2a9YU1jWU92hLY8g2`, hard-coded as `ADMIN_UID` in `state.js` and in `isAdmin()` in `firestore.rules`) and approved people can create a will and change their own will. Anyone can still sign in and use wills they are invited to; invited people need no approval.
+## Invite-only and Admin
+Admins are `dheenjaabir@gmail.com` and `chatmealways@gmail.com` (lower-case; listed as `ADMIN_EMAILS` in `state.js` and in `isAdmin()` in `firestore.rules`, which must match). Admins are always approved. Only admins and approved people can create a will and change their own will. Anyone can still sign in and use wills they are invited to; invited people need no approval.
 
-To approve someone: sign in as Dheen → Profile → **Who can create a will** → type their exact Google email → **Approve**. To take approval away, tap **Remove** next to the email. A removed owner can still view and delete their own will but cannot change it.
+- **Request access:** a signed-in person without approval taps **Request access** on Home (stored in `requests/{email}`), and can cancel it.
+- **Admin area** (shield button in the Home header, with a badge for pending requests; route `#/admin`, admins only):
+  - **Requests:** Approve (adds `allowed/{email}` with `addedBy` and deletes the request in one batch) or Decline.
+  - **Approved:** approve by exact Google email, or Remove. A removed owner can still view and delete their own will but cannot change it.
+  - **All accounts:** the newest 200 accounts that have signed in, with their status and a quick Approve / Remove approval.
+- Admins can read every `users/{uid}` profile, `allowed` and `requests`, but never wills or anything under them.
 
 Any change to `firestore.rules` only takes effect after it is published again in the Firebase console (see below).
 

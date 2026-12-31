@@ -1,5 +1,5 @@
-import { db, doc, getDoc, setDoc, collection, writeBatch, serverTimestamp } from './fb.js?v=6';
-import { dayKey } from './ui.js?v=6';
+import { db, doc, getDoc, setDoc, collection, writeBatch, serverTimestamp } from './fb.js?v=7';
+import { dayKey } from './ui.js?v=7';
 
 export const session = {
   user: null,
@@ -9,16 +9,18 @@ export const session = {
   photo: '',
   isAdmin: false,
   isApproved: null,
+  requests: [],
+  requestsUnsub: null,
   profile: null,
   inbox: [],
   inboxUnsub: null
 };
 
-// The app owner (Dheen). Must match isAdmin() in firestore.rules.
-export const ADMIN_UID = 'X235had9uTa2a9YU1jWU92hLY8g2';
+// Admins (lower-case). Must match isAdmin() in firestore.rules.
+export const ADMIN_EMAILS = ['dheenjaabir@gmail.com', 'chatmealways@gmail.com'];
 
 // Shown in the app; must equal the ?v= number in index.html and every import.
-export const APP_VERSION = 6;
+export const APP_VERSION = 7;
 export const APP_DATE = '31 Dec 2026';
 
 /* ---------- themes ---------- */

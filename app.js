@@ -1,16 +1,16 @@
 import {
   auth, db, provider, signInWithPopup, onAuthStateChanged, signOut,
-  doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, query, orderBy, limit, onSnapshot, serverTimestamp
-} from './fb.js?v=6';
+  doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, query, orderBy, limit, onSnapshot, writeBatch, serverTimestamp
+} from './fb.js?v=7';
 import {
   h, icon, chip, avatar, go, setRouter, toast, toastError, busy, confirmSheet, closeAllSheets,
-  fmtTime, fmtDay, dayKey, topBar, loadingView, emptyState
-} from './ui.js?v=6';
+  fmtTime, fmtDay, fmtDate, dayKey, topBar, loadingView, emptyState
+} from './ui.js?v=7';
 import {
   session, onSession, emitSession, onLeave, runLeave, cleanEmail, firstName, plural, commitOps, BATCH,
-  ADMIN_UID, APP_VERSION, APP_DATE, THEMES, THEME_NAMES, DEFAULT_THEME, themeId, applyTheme, refreshApproval, PROFILE_DEFAULTS, ROLE_LABEL, ROLE_CHIP, profile, visibleInbox, unreadBadgeCount, unreadForWill
-} from './state.js?v=6';
-import { getCtx, releaseCtx, clearSecrets, willScreen, lineScreen, editScreen, peopleScreen, logScreen, imAlive } from './will.js?v=6';
+  ADMIN_EMAILS, APP_VERSION, APP_DATE, THEMES, THEME_NAMES, DEFAULT_THEME, themeId, applyTheme, refreshApproval, PROFILE_DEFAULTS, ROLE_LABEL, ROLE_CHIP, profile, visibleInbox, unreadBadgeCount, unreadForWill
+} from './state.js?v=7';
+import { getCtx, releaseCtx, clearSecrets, willScreen, lineScreen, editScreen, peopleScreen, logScreen, imAlive } from './will.js?v=7';
 
 window.__wkReady = true;
 applyTheme(DEFAULT_THEME);
@@ -81,8 +81,27 @@ function stopInbox() {
   session.inbox = [];
 }
 
+// Admins only: live list of pending access requests (drives the Admin badge and the Requests tab).
+function startRequests() {
+  stopRequests();
+  if (!session.isAdmin) return;
+  session.requestsUnsub = onSnapshot(
+    query(collection(db, 'requests'), orderBy('at', 'desc'), limit(50)),
+    (s) => {
+      session.requests = s.docs.map((d) => ({ id: d.id, ref: d.ref, ...d.data({ serverTimestamps: 'estimate' }) }));
+      emitSession();
+    },
+    (e) => console.warn('requests', e));
+}
+
+function stopRequests() {
+  if (session.requestsUnsub) { session.requestsUnsub(); session.requestsUnsub = null; }
+  session.requests = [];
+}
+
 onAuthStateChanged(auth, async (user) => {
   stopInbox();
+  stopRequests();
   releaseCtx();
   clearSecrets();
   if (user && user.email) {
@@ -92,11 +111,12 @@ onAuthStateChanged(auth, async (user) => {
     session.myEmail = cleanEmail(user.email);
     session.myName = (user.displayName || '').trim() || session.myEmail.split('@')[0];
     session.photo = user.photoURL || '';
-    session.isAdmin = user.uid === ADMIN_UID;
+    session.isAdmin = ADMIN_EMAILS.includes(session.myEmail);
     session.isApproved = session.isAdmin ? true : null;
     try { await ensureUserDoc(); } catch (e) { console.warn(e); session.profile = session.profile || { ...PROFILE_DEFAULTS }; }
     applyTheme(session.profile && session.profile.theme);
     startInbox();
+    startRequests();
     refreshOwnerName();
   } else {
     if (user) signOut(auth).catch(() => {});
@@ -141,9 +161,10 @@ function route() {
   releaseCtx();
   if (parts[0] === 'notifications') renderNotifications();
   else if (parts[0] === 'profile') renderProfile();
-  else if (parts[0] === 'approved') {
-    if (session.isAdmin) renderApproved();
-    else { history.replaceState(null, '', '#/'); lastPath = ''; renderHome(); }
+  else if (parts[0] === 'admin' || parts[0] === 'approved') {
+    if (!session.isAdmin) { history.replaceState(null, '', '#/'); lastPath = ''; renderHome(); return; }
+    if (parts[0] === 'approved') { history.replaceState(null, '', '#/admin?tab=approved'); lastPath = 'admin'; }
+    renderAdmin(parts[0] === 'approved' ? 'approved' : q.get('tab'));
   } else renderHome();
 }
 
@@ -161,6 +182,20 @@ function bellButton() {
     badge.hidden = !n;
     badge.textContent = n > 99 ? '99+' : String(n);
     btn.setAttribute('aria-label', n ? `Notifications, ${n} unread` : 'Notifications');
+  };
+  draw();
+  onLeave(onSession(draw));
+  return btn;
+}
+
+function adminButton() {
+  const badge = h('span', { class: 'badge', hidden: true });
+  const btn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Admin', onClick: () => go('#/admin') }, icon('shield'), badge);
+  const draw = () => {
+    const n = session.requests.length;
+    badge.hidden = !n;
+    badge.textContent = n >= 50 ? '50+' : String(n);
+    btn.setAttribute('aria-label', n ? `Admin, ${n >= 50 ? '50+' : n} pending requests` : 'Admin');
   };
   draw();
   onLeave(onSession(draw));
@@ -208,7 +243,7 @@ function renderHome() {
   appEl.append(
     topBar({
       title: [h('span', { class: 'wk-logo wk-logo-bar', 'aria-hidden': 'true' }), 'Will Keeper'],
-      right: [bellButton(), profileButton()],
+      right: [session.isAdmin ? adminButton() : null, bellButton(), profileButton()],
       hero: [h('p', { class: 'eyebrow' }, 'Welcome back'), h('p', { class: 'hero-name' }, first)]
     }),
     h('main', { class: 'page' },
@@ -219,28 +254,71 @@ function renderHome() {
   let alive = true;
   onLeave(() => { alive = false; });
 
-  const drawInvite = () => {
+  // The signed-in user's own access request: null = none, 'error' = couldn't read, else the request.
+  let myReq = null;
+  let inviteSeq = 0;
+  const drawInvite = async () => {
+    const seq = ++inviteSeq;
+    if (session.isApproved === false) {
+      try {
+        const r = await getDoc(doc(db, 'requests', session.myEmail));
+        myReq = r.exists() ? r.data({ serverTimestamps: 'estimate' }) : null;
+      } catch (e) { console.warn(e); myReq = 'error'; }
+      if (!alive || seq !== inviteSeq) return;
+    }
     const again = h('button', { class: 'btn btn-secondary', type: 'button' }, 'Check again');
     again.addEventListener('click', async () => {
       try {
         const ok = await busy(again, 'Checking…', refreshApproval);
         if (!alive) return;
         if (ok) drawMine(null);
-        else { drawInvite(); toast("This account isn't approved yet."); }
+        else { await drawInvite(); toast("This account isn't approved yet."); }
       } catch (e) { toastError(e); }
     });
     const unknown = session.isApproved === null;
+    const pending = !unknown && myReq && myReq !== 'error';
+    const actions = [];
+    if (!unknown && !myReq) {
+      const ask = h('button', { class: 'btn btn-primary', type: 'button' }, 'Request access');
+      ask.addEventListener('click', async () => {
+        try {
+          await busy(ask, 'Sending…', () => setDoc(doc(db, 'requests', session.myEmail), {
+            email: session.myEmail, name: session.myName.slice(0, 200), uid: session.uid, at: serverTimestamp()
+          }));
+          if (!alive) return;
+          toast('Request sent.');
+          drawInvite();
+        } catch (e) { toastError(e); }
+      });
+      actions.push(ask);
+    }
+    actions.push(again);
+    if (pending) {
+      const cancel = h('button', { class: 'btn btn-ghost', type: 'button' }, 'Cancel request');
+      cancel.addEventListener('click', async () => {
+        try {
+          await busy(cancel, 'Cancelling…', () => deleteDoc(doc(db, 'requests', session.myEmail)));
+          if (!alive) return;
+          toast('Request cancelled.');
+          drawInvite();
+        } catch (e) { toastError(e); }
+      });
+      actions.push(cancel);
+    }
+    let body;
+    if (unknown) body = [h('p', { class: 'muted' }, 'Check your connection and try again.')];
+    else if (pending) body = [h('p', { class: 'muted' }, `Request sent on ${fmtDate(myReq.at) || 'today'}. You can create your will once an admin approves it.`)];
+    else body = [h('p', { class: 'muted' }, 'Ask the app owner to approve this Google account:'), h('p', { class: 'select-all' }, session.myEmail)];
     mineBox.replaceChildren(
       icon('lock', 'ic-xl hero-ic'),
       h('h2', { class: 'hero-title' }, unknown ? "Couldn't check your invitation" : 'Creating a will is by invitation'),
-      ...(unknown
-        ? [h('p', { class: 'muted' }, 'Check your connection and try again.')]
-        : [h('p', { class: 'muted' }, 'Ask the app owner to approve this Google account:'), h('p', { class: 'select-all' }, session.myEmail)]),
-      again);
+      ...body,
+      ...actions);
   };
 
   const drawMine = (will) => {
     if (!will && session.isApproved !== true) { drawInvite(); return; }
+    inviteSeq++;
     if (will) {
       mineBox.replaceChildren(
         icon('doc', 'ic-xl hero-ic'),
@@ -449,8 +527,6 @@ function renderProfile() {
         h('h2', { class: 'card-title' }, icon('people'), 'Co-will'),
         cowillBox,
         h('p', { class: 'muted small' }, 'Confirmations needed to unlock: 3')),
-      session.isAdmin ? h('div', { class: 'card stack' },
-        h('button', { class: 'btn btn-secondary', type: 'button', onClick: () => go('#/approved') }, 'Who can create a will')) : null,
       h('div', { class: 'card stack' },
         h('button', { class: 'btn btn-secondary', type: 'button', onClick: () => go('#/privacy') }, 'Privacy policy'),
         h('button', { class: 'btn btn-ghost', type: 'button', onClick: async () => {
@@ -522,36 +598,52 @@ async function deleteMyWill() {
   await commitOps(ops, BATCH.deletes);
 }
 
-/* ---------------- who can create a will (admin) ---------------- */
-function renderApproved() {
+/* ---------------- admin area (admins only) ---------------- */
+const ADMIN_TABS = [['requests', 'Requests'], ['approved', 'Approved'], ['accounts', 'All accounts']];
+const REMOVE_TEXT = 'They will no longer be able to create a will or change their own will. They can still view or delete a will they already have, and wills they are invited to are not affected.';
+
+// Approves an email and clears any pending request for it, in one batch.
+async function approveEmail(em) {
+  const b = writeBatch(db);
+  b.set(doc(db, 'allowed', em), { email: em, addedAt: serverTimestamp(), addedBy: session.myEmail });
+  b.delete(doc(db, 'requests', em));
+  await b.commit();
+}
+
+function renderAdmin(tabParam) {
+  let tab = ADMIN_TABS.some(([k]) => k === tabParam) ? tabParam : 'requests';
+  let allowed = null;
+  let accounts = null;
+  let alive = true;
+  onLeave(() => { alive = false; });
+
+  const tabsBox = h('div', { class: 'filters', role: 'group', 'aria-label': 'Admin sections' });
+  const content = h('div', { class: 'stack' });
+  appEl.append(topBar({ back: '#/', title: 'Admin' }), h('main', { class: 'page' }, tabsBox, content));
+
+  // Approved: the form is built once so typing survives live redraws.
   const email = h('input', { class: 'input', type: 'email', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'name@gmail.com', inputmode: 'email' });
   const err = h('p', { class: 'field-error', role: 'alert' });
-  const btn = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Approve');
+  const addBtn = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Approve');
   const form = h('form', { class: 'card stack' },
     h('h2', { class: 'card-title' }, 'Approve someone'),
     h('label', { class: 'field' }, h('span', { class: 'label' }, 'Google email'), email),
     err,
-    btn,
+    addBtn,
     h('p', { class: 'muted small' }, 'People on this list can create their own will. Anyone invited to a will can still view it without being on this list. Use the exact Google email address.'));
-  const listBox = h('div', {}, loadingView());
-  appEl.append(
-    topBar({ back: '#/profile', title: 'Who can create a will' }),
-    h('main', { class: 'page' }, form, h('h2', { class: 'section-title' }, icon('people'), 'Approved'), listBox));
-
-  let items = null;
+  const approvedList = h('div');
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     err.textContent = '';
     const em = cleanEmail(email.value);
     if (em.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) { err.textContent = 'Enter a valid email address.'; return; }
-    if (em === session.myEmail) { err.textContent = "That's your own email. You are always approved."; return; }
-    if (items && items.some((x) => x.id === em)) { err.textContent = 'This email is already approved.'; return; }
+    if (ADMIN_EMAILS.includes(em)) { err.textContent = 'Admins are always approved.'; return; }
+    if (Array.isArray(allowed) && allowed.some((x) => x.id === em)) { err.textContent = 'This email is already approved.'; return; }
     try {
       let dup = false;
-      await busy(btn, 'Approving…', async () => {
-        const ref = doc(db, 'allowed', em);
-        if ((await getDoc(ref)).exists()) { dup = true; return; }
-        await setDoc(ref, { email: em, addedAt: serverTimestamp() });
+      await busy(addBtn, 'Approving…', async () => {
+        if ((await getDoc(doc(db, 'allowed', em))).exists()) { dup = true; return; }
+        await approveEmail(em);
       });
       if (dup) { err.textContent = 'This email is already approved.'; return; }
       email.value = '';
@@ -559,32 +651,105 @@ function renderApproved() {
     } catch (ex) { toastError(ex); }
   });
 
-  const row = (x) => {
-    const rm = h('button', { class: 'btn btn-small btn-danger-ghost', type: 'button' }, 'Remove');
-    rm.addEventListener('click', async () => {
-      const ok = await confirmSheet({
-        title: `Remove ${x.email}?`,
-        text: 'They will no longer be able to create a will or change their own will. They can still view or delete a will they already have, and wills they are invited to are not affected.',
-        ok: 'Remove', danger: true
-      });
-      if (!ok) return;
-      try { await busy(rm, 'Removing…', () => deleteDoc(x.ref)); toast('Removed.'); } catch (ex) { toastError(ex); }
+  const approveBtn = (em, label, cls) => {
+    const b = h('button', { class: `btn btn-small ${cls}`, type: 'button' }, label);
+    b.addEventListener('click', async () => {
+      try { await busy(b, 'Approving…', () => approveEmail(em)); toast(`Approved ${em}.`); } catch (ex) { toastError(ex); }
     });
-    return h('div', { class: 'card person' },
-      h('div', { class: 'person-head' },
-        h('div', { class: 'person-names' },
-          h('strong', {}, x.email),
-          x.addedAt ? h('span', { class: 'muted small' }, `Approved ${fmtTime(x.addedAt)}`) : null),
-        rm));
+    return b;
   };
+  const removeBtn = (em, label) => {
+    const b = h('button', { class: 'btn btn-small btn-danger-ghost', type: 'button' }, label);
+    b.addEventListener('click', async () => {
+      const ok = await confirmSheet({ title: `Remove ${em}?`, text: REMOVE_TEXT, ok: 'Remove', danger: true });
+      if (!ok) return;
+      try { await busy(b, 'Removing…', () => deleteDoc(doc(db, 'allowed', em))); toast('Removed.'); } catch (ex) { toastError(ex); }
+    });
+    return b;
+  };
+  const personRow = (names, actions) => h('div', { class: 'card person' },
+    h('div', { class: 'person-head' }, h('div', { class: 'person-names' }, names), actions ? h('div', { class: 'person-actions' }, actions) : null));
+
+  const requestRow = (r) => {
+    const em = r.email || r.id;
+    const dec = h('button', { class: 'btn btn-small btn-danger-ghost', type: 'button' }, 'Decline');
+    dec.addEventListener('click', async () => {
+      const ok = await confirmSheet({ title: `Decline ${r.name || em}?`, text: 'Their request is removed. They can ask again later.', ok: 'Decline', danger: true });
+      if (!ok) return;
+      try { await busy(dec, 'Declining…', () => deleteDoc(doc(db, 'requests', em))); toast('Request declined.'); } catch (ex) { toastError(ex); }
+    });
+    return personRow([
+      h('strong', {}, r.name || em),
+      h('span', { class: 'muted small' }, em),
+      h('span', { class: 'muted small' }, `Requested ${fmtTime(r.at)}`)
+    ], [approveBtn(em, 'Approve', 'btn-primary'), dec]);
+  };
+
+  const approvedRow = (x) => personRow([
+    h('strong', {}, x.email || x.id),
+    h('span', { class: 'muted small' }, x.addedBy ? `Approved by ${x.addedBy} · ${fmtDate(x.addedAt)}` : `Approved ${fmtDate(x.addedAt)}`)
+  ], [removeBtn(x.email || x.id, 'Remove')]);
+
+  const accountRow = (u) => {
+    const em = cleanEmail(u.email);
+    const isAdm = ADMIN_EMAILS.includes(em);
+    const isOk = allowed.some((x) => x.id === em);
+    const asked = session.requests.some((r) => r.id === em);
+    const status = isAdm ? 'Admin' : isOk ? 'Approved' : asked ? 'Requested' : 'Not approved';
+    let action = null;
+    if (em && !isAdm) action = isOk ? removeBtn(em, 'Remove approval') : approveBtn(em, 'Approve', 'btn-secondary');
+    return personRow([
+      h('strong', {}, u.name || em || 'Unknown'),
+      em ? h('span', { class: 'muted small' }, em) : null,
+      h('span', { class: 'muted small' }, u.createdAt ? `Joined ${fmtDate(u.createdAt)}` : 'Joined date unknown'),
+      h('div', { class: 'chips' }, chip(status, 'chip-neutral'))
+    ], action ? [action] : null);
+  };
+
+  const loadAccounts = () => {
+    accounts = 'loading';
+    getDocs(query(collection(db, 'users'), orderBy('createdAt', 'desc'), limit(200)))
+      .then((s) => { accounts = s.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })); if (alive) draw(); })
+      .catch((e) => { accounts = 'error'; if (alive) { draw(); toastError(e); } });
+  };
+
   const draw = () => {
-    if (!items.length) { listBox.replaceChildren(emptyState('No one is approved yet.', 'You can always create a will yourself.')); return; }
-    listBox.replaceChildren(h('div', { class: 'list' }, items.map(row)));
+    if (!alive) return;
+    const n = session.requests.length;
+    tabsBox.replaceChildren(...ADMIN_TABS.map(([k, label]) => h('button', {
+      class: 'filter-chip' + (tab === k ? ' active' : ''), type: 'button', 'aria-pressed': String(tab === k),
+      onClick: () => { tab = k; history.replaceState(null, '', `#/admin?tab=${k}`); draw(); }
+    }, `${label} `, k === 'requests' && n ? h('span', { class: 'count' }, n >= 50 ? '50+' : String(n)) : null)));
+    if (tab === 'requests') {
+      content.replaceChildren(n
+        ? h('div', { class: 'list' }, session.requests.map(requestRow))
+        : emptyState('No pending requests.'));
+    } else if (tab === 'approved') {
+      const list = allowed === null ? loadingView()
+        : allowed === 'error' ? h('p', { class: 'muted' }, "Couldn't load the list.")
+        : allowed.length ? h('div', { class: 'list' }, allowed.map(approvedRow))
+          : emptyState('No one is approved yet.', 'Admins are always approved.');
+      approvedList.replaceChildren(list);
+      // Only re-attach the form when switching to this tab, so a focused input (and the phone keyboard) survives live updates.
+      if (!form.isConnected) content.replaceChildren(form, h('h2', { class: 'section-title' }, icon('people'), 'Approved'), approvedList);
+    } else {
+      if (accounts === null) loadAccounts();
+      if (accounts === 'error' || allowed === 'error') content.replaceChildren(h('p', { class: 'muted' }, "Couldn't load the accounts."));
+      else if (accounts === 'loading' || allowed === null) content.replaceChildren(loadingView());
+      else if (!accounts.length) content.replaceChildren(emptyState('No accounts yet.'));
+      else {
+        content.replaceChildren(h('div', { class: 'list' }, accounts.map(accountRow)),
+          h('p', { class: 'muted small center' }, 'Showing the newest 200 accounts.'));
+      }
+    }
   };
+
+  onLeave(onSession(draw));
   onLeave(onSnapshot(query(collection(db, 'allowed'), orderBy('addedAt', 'desc')), (s) => {
-    items = s.docs.map((d) => ({ id: d.id, ref: d.ref, ...d.data({ serverTimestamps: 'estimate' }) }));
+    allowed = s.docs.map((d) => ({ id: d.id, ref: d.ref, ...d.data({ serverTimestamps: 'estimate' }) }));
     draw();
-  }, (e) => { listBox.replaceChildren(h('p', { class: 'muted' }, "Couldn't load the list.")); toastError(e); }));
+  }, (e) => { allowed = 'error'; toastError(e); draw(); }));
+  draw();
 }
 
 /* ---------------- privacy ---------------- */
@@ -601,12 +766,14 @@ function renderPrivacy() {
         sec('What is stored',
           'From your Google account: your name, email address and profile photo.',
           'If the app owner approves you to create a will: your email address and when you were approved.',
+          'If you ask for access, your name, email address and the time of the request are kept until an admin answers or you cancel it.',
           'What you and the people you invite write: will lines (instructions, settlements, suggestions), contacts, assignments and statuses, comments, passing confirmations, an access log (who opened the will, revealed hidden parts, commented or changed things, and when), and in-app notifications.',
           'For lines hidden with a password, the hidden part is encrypted in your browser before it is saved. The password itself is never stored or sent anywhere. A readable copy is kept for the owner and co-wills, and for everyone with access once the will is unlocked.'),
         sec('Where it is stored',
           "In Google Firebase (Cloud Firestore), in Google's Doha, Qatar data centre (me-central1). Google encrypts the data at rest."),
         sec('Who can see it',
-          "Only the owner of a will and the people the owner invites by Google email. Invited friends can read and comment; co-wills can also edit. Parts of lines can be hidden from some people. When three people the owner trusts confirm the owner's passing, everything hidden becomes visible to everyone with access; the owner can undo this with \"I'm alive\". The access log is visible only to the owner. These rules are enforced by the database, not just by the app."),
+          "Only the owner of a will and the people the owner invites by Google email. Invited friends can read and comment; co-wills can also edit. Parts of lines can be hidden from some people. When three people the owner trusts confirm the owner's passing, everything hidden becomes visible to everyone with access; the owner can undo this with \"I'm alive\". The access log is visible only to the owner. These rules are enforced by the database, not just by the app.",
+          "The app's administrators can see the name and email address of everyone who has signed in, their approval status and their access requests, but never anyone's will."),
         sec('On your device',
           'Your Google sign-in session is kept in the browser so you stay signed in. Will data is not saved on your device: it is loaded from the server when you open the app and kept only in memory. Passwords you type to open hidden lines are kept in memory only until you close or reload the app.'),
         sec('No ads, no tracking',
