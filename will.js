@@ -1,18 +1,18 @@
 import {
   db, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, query, orderBy, limit,
   onSnapshot, writeBatch, serverTimestamp, increment
-} from './fb.js?v=9';
+} from './fb.js?v=10';
 import {
   h, icon, chip, go, toast, toastError, busy, openSheet, confirmSheet, askPassword, passwordField,
   fmtTime, fmtDate, toMillis, topBar, loadingView, messageCard, noAccessView, emptyState, friendlyError, cancelledError
-} from './ui.js?v=9';
-import { encryptPayload, decryptPayload } from './crypto.js?v=9';
-import { decodeCsvBytes, planImport, MAX_FILE_BYTES } from './csv.js?v=9';
-import { canPickContact, extractContact } from './contact-pick.js?v=9';
+} from './ui.js?v=10';
+import { encryptPayload, decryptPayload } from './crypto.js?v=10';
+import { decodeCsvBytes, planImport, MAX_FILE_BYTES } from './csv.js?v=10';
+import { canPickContact, extractContact } from './contact-pick.js?v=10';
 import {
   session, onLeave, cleanEmail, firstName, plural, commitOps, BATCH, refreshApproval, notify, notifyMany, logAction,
   ROLE_LABEL, ROLE_CHIP
-} from './state.js?v=9';
+} from './state.js?v=10';
 
 const TABS = ['instructions', 'settlements', 'suggestions'];
 const TAB_LABEL = { instructions: 'Instructions', settlements: 'Settlements', suggestions: 'Suggestions' };
@@ -1099,6 +1099,7 @@ function buildWill(c, tab) {
     actions.push(h('button', { class: 'pill', type: 'button', onClick: () => go(`#/will/${c.w}/people`) }, icon('people'), 'People'));
   }
   if (c.isOwner) actions.push(h('button', { class: 'pill', type: 'button', onClick: () => go(`#/will/${c.w}/log`) }, icon('doc'), 'Log'));
+  if (c.isOwner || c.unlocked) actions.push(h('button', { class: 'pill', type: 'button', onClick: () => go(`#/will/${c.w}/secrets`) }, icon('key'), 'Passwords & secrets'));
   if (c.canWrite) actions.push(h('button', { class: 'pill', type: 'button', onClick: () => importSheet(c) }, icon('upload'), 'Import'));
   const cp = confirmPill(c);
   if (cp) actions.push(cp);
@@ -1344,7 +1345,7 @@ function importSheet(c) {
         step('Save as "CSV UTF-8 (Comma delimited)".'),
         step('Choose the file here.')),
       h('p', { class: 'note' }, 'To hide lines, import them first, then use Select → Hide.'),
-      h('a', { class: 'btn btn-secondary', href: 'import-template.csv?v=9', download: 'import-template.csv' }, 'Download template'),
+      h('a', { class: 'btn btn-secondary', href: 'import-template.csv?v=10', download: 'import-template.csv' }, 'Download template'),
       h('label', { class: 'field' }, h('span', { class: 'label' }, 'CSV file'), file),
       err,
       preview,
@@ -1817,5 +1818,150 @@ export function logScreen(root, c) {
       .then((s) => { entries = s.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })); draw(); })
       .catch((e) => { page.replaceChildren(messageCard("Couldn't load the log", null)); toastError(e); });
     return {};
+  });
+}
+
+/* =====================================================================
+   Passwords & secrets (owner; everyone with access once unlocked)
+   No notifications, log entries or will-doc updates: nothing about this
+   section may be visible to a co-will before the will unlocks.
+   ===================================================================== */
+const SECRET_MAX = { title: 200, username: 320, secret: 2000, notes: 5000 };
+const MASK = '••••••••';
+
+export function secretsScreen(root, c) {
+  mount(root, c, (el) => {
+    let unsub = null;
+    let entries = null;
+    let failed = false;
+    const shown = new Set();
+    const allowed = () => c.isOwner || c.unlocked;
+    const stopListening = () => { if (unsub) { unsub(); unsub = null; } };
+    const listen = () => {
+      if (unsub) return;
+      failed = false;
+      unsub = onSnapshot(query(collection(db, 'wills', c.w, 'secrets'), orderBy('order', 'asc')), (s) => {
+        entries = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+        draw();
+      }, (e) => {
+        console.warn(e);
+        unsub = null;
+        entries = null;
+        failed = true;
+        draw();
+      });
+    };
+    const draw = () => {
+      if (!allowed()) {
+        stopListening();
+        entries = null;
+        failed = false;
+        shown.clear();
+        el.replaceChildren(messageCard('Passwords & secrets', 'This section opens only after the will is unlocked.',
+          h('button', { class: 'btn btn-primary', type: 'button', onClick: () => go(`#/will/${c.w}`) }, 'Back')));
+        return;
+      }
+      if (!failed) listen();
+      const y = window.scrollY;
+      const canAdd = c.isOwner && c.canWrite;
+      const page = h('main', { class: 'page' + (canAdd ? ' with-tabs' : '') },
+        c.isOwner
+          ? h('div', { class: 'note' }, icon('lock'), h('span', {}, `Only you can see this section. Your co-will and the people you invite can't see it until ${NEEDED} trusted people confirm your passing.`))
+          : h('div', { class: 'note' }, icon('key'), h('span', {}, `This section unlocked after ${NEEDED} trusted people confirmed ${c.ownerFirst}'s passing.`)),
+        readOnlyBanner(c),
+        failed
+          ? h('div', { class: 'banner warn', role: 'alert' }, h('p', {}, "Couldn't load this section. Check your internet connection and try again."),
+            h('button', { class: 'btn btn-primary', type: 'button', onClick: () => { failed = false; draw(); } }, 'Try again'))
+          : entries === null ? loadingView()
+            : !entries.length ? emptyState(canAdd ? 'Nothing saved yet. Tap + to add a password or secret.' : 'Nothing saved yet.')
+              : h('div', { class: 'list' }, entries.map((x) => secretCard(c, x, shown, canAdd))));
+      el.replaceChildren(...[
+        topBar({ back: `#/will/${c.w}`, title: 'Passwords & secrets', sub: c.title }),
+        page,
+        canAdd ? h('button', { class: 'fab', type: 'button', 'aria-label': 'Add a password or secret', onClick: () => secretSheet(c, null) }, icon('plus')) : null
+      ].filter(Boolean));
+      window.scrollTo(0, y);
+    };
+    draw();
+    return { update: draw, destroy: stopListening };
+  });
+}
+
+function secretCard(c, x, shown, canAdd) {
+  const title = String(x.title || '');
+  const value = h('span', { class: 'row-text' });
+  const label = h('span');
+  const toggle = h('button', { class: 'btn btn-small btn-ghost', type: 'button', onClick: () => {
+    if (shown.has(x.id)) shown.delete(x.id); else shown.add(x.id);
+    paint();
+  } }, icon('eye'), label);
+  const paint = () => {
+    const open = shown.has(x.id);
+    value.textContent = open ? x.secret : MASK;
+    label.textContent = open ? 'Hide' : 'Show';
+    toggle.setAttribute('aria-pressed', String(open));
+    toggle.setAttribute('aria-label', `${open ? 'Hide' : 'Show'} secret: ${title}`);
+  };
+  paint();
+  return h('div', { class: 'card stack' },
+    h('div', { class: 'person-head' },
+      h('strong', { class: 'row-text' }, title),
+      canAdd ? h('button', { class: 'btn btn-small btn-secondary', type: 'button', 'aria-label': `Edit ${title}`, onClick: () => secretSheet(c, x) }, 'Edit') : null),
+    x.username ? h('div', { class: 'row' }, icon('person'), h('span', { class: 'row-text' }, x.username)) : null,
+    x.secret ? h('div', { class: 'row' }, icon('key'), value, toggle) : null,
+    x.notes ? h('p', { class: 'comment-text muted small' }, x.notes) : null);
+}
+
+function secretSheet(c, x) {
+  openSheet(x ? 'Edit password or secret' : 'Add a password or secret', (close) => {
+    const noAuto = { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' };
+    const title = h('input', { class: 'input', type: 'text', maxlength: String(SECRET_MAX.title), value: x ? x.title || '' : '', placeholder: 'e.g. Bank app, phone PIN, email' });
+    const username = h('input', { class: 'input', type: 'text', maxlength: String(SECRET_MAX.username), value: x ? x.username || '' : '', ...noAuto });
+    const secret = h('input', { class: 'input', type: 'text', maxlength: String(SECRET_MAX.secret), value: x ? x.secret || '' : '', ...noAuto });
+    const notes = h('textarea', { class: 'input', rows: '4', maxlength: String(SECRET_MAX.notes), value: x ? x.notes || '' : '' });
+    const field = (label, input) => h('label', { class: 'field' }, h('span', { class: 'label' }, label), input);
+    const err = h('p', { class: 'field-error', role: 'alert' });
+    const saveBtn = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save');
+    const delBtn = x ? h('button', { class: 'btn btn-danger-ghost', type: 'button' }, 'Delete') : null;
+    const form = h('form', { class: 'stack' },
+      field("What it's for", title),
+      field('Username or email', username),
+      field('Password, PIN or secret', secret),
+      field('Notes', notes),
+      err,
+      h('div', { class: 'sheet-actions' },
+        h('button', { class: 'btn btn-ghost', type: 'button', onClick: close }, 'Cancel'),
+        saveBtn),
+      delBtn);
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      err.textContent = '';
+      const data = {
+        title: title.value.trim(),
+        username: username.value.trim(),
+        secret: secret.value,
+        notes: notes.value.trim()
+      };
+      if (!data.title) { err.textContent = "Enter what it's for."; title.focus(); return; }
+      try {
+        await busy(saveBtn, 'Saving…', () => (x
+          ? updateDoc(doc(db, 'wills', c.w, 'secrets', x.id), { ...data, updatedAt: serverTimestamp() })
+          : setDoc(doc(collection(db, 'wills', c.w, 'secrets')), { ...data, order: Date.now(), createdAt: serverTimestamp(), updatedAt: serverTimestamp() })));
+        close();
+        toast('Saved.');
+      } catch (ex) { toastError(ex); }
+    });
+    if (delBtn) {
+      delBtn.addEventListener('click', async () => {
+        const ok = await confirmSheet({ title: `Delete "${x.title}"?`, text: 'This password or secret will be permanently deleted.', ok: 'Delete', danger: true });
+        if (!ok) return;
+        try {
+          await busy(delBtn, 'Deleting…', () => deleteDoc(doc(db, 'wills', c.w, 'secrets', x.id)));
+          close();
+          toast('Password or secret deleted.');
+        } catch (ex) { toastError(ex); }
+      });
+    }
+    return form;
   });
 }

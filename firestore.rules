@@ -43,6 +43,14 @@ service cloud.firestore {
         && str(d.text, 5000) && str(d.contactName, 200) && str(d.contactNumber, 100)
         && str(d.assigneeEmail, 320) && str(d.assigneeName, 200);
     }
+    function validSecret(d) {
+      return d.keys().hasAll(['title', 'username', 'secret', 'notes', 'order', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['title', 'username', 'secret', 'notes', 'order', 'createdAt', 'updatedAt'])
+        && d.title is string && d.title.size() >= 1 && d.title.size() <= 200
+        && str(d.username, 320) && str(d.secret, 2000) && str(d.notes, 5000)
+        && d.order is number
+        && d.updatedAt == request.time;
+    }
     function recipientHasAccess(w, e) {
       return getAfter(willPath(w)).data.ownerEmail == e || existsAfter(personPath(w, e));
     }
@@ -170,6 +178,15 @@ service cloud.firestore {
           && request.resource.data.email == myEmail()
           && request.resource.data.at == request.time
           && str(request.resource.data.action, 40);
+      }
+
+      match /secrets/{s} {
+        allow read: if isOwner(w) || (isPerson(w) && willUnlocked(w));
+        allow create: if ownerCanWrite(w) && validSecret(request.resource.data)
+          && request.resource.data.createdAt == request.time;
+        allow update: if ownerCanWrite(w) && validSecret(request.resource.data)
+          && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if isOwner(w);
       }
 
       match /lines/{l} {

@@ -1,16 +1,16 @@
 import {
   auth, db, provider, signInWithPopup, onAuthStateChanged, signOut,
   doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, query, orderBy, limit, onSnapshot, writeBatch, serverTimestamp
-} from './fb.js?v=9';
+} from './fb.js?v=10';
 import {
   h, icon, chip, avatar, go, setRouter, toast, toastError, busy, confirmSheet, closeAllSheets,
   fmtTime, fmtDay, fmtDate, dayKey, toMillis, topBar, loadingView, emptyState
-} from './ui.js?v=9';
+} from './ui.js?v=10';
 import {
   session, onSession, emitSession, onLeave, runLeave, cleanEmail, firstName, plural, commitOps, BATCH,
   ADMIN_EMAILS, requestState, isPendingRequest, REQUEST_RETRY_MS, APP_VERSION, APP_DATE, THEMES, THEME_NAMES, DEFAULT_THEME, themeId, applyTheme, refreshApproval, PROFILE_DEFAULTS, ROLE_LABEL, ROLE_CHIP, profile, visibleInbox, unreadBadgeCount, unreadForWill
-} from './state.js?v=9';
-import { getCtx, releaseCtx, clearSecrets, willScreen, lineScreen, editScreen, peopleScreen, logScreen, imAlive } from './will.js?v=9';
+} from './state.js?v=10';
+import { getCtx, releaseCtx, clearSecrets, willScreen, lineScreen, editScreen, peopleScreen, logScreen, secretsScreen, imAlive } from './will.js?v=10';
 
 window.__wkReady = true;
 applyTheme(DEFAULT_THEME);
@@ -155,6 +155,7 @@ function route() {
     else if (sub === 'edit' && parts[3]) editScreen(appEl, c, parts[3], q.get('tab'));
     else if (sub === 'people') peopleScreen(appEl, c);
     else if (sub === 'log') logScreen(appEl, c);
+    else if (sub === 'secrets') secretsScreen(appEl, c);
     else willScreen(appEl, c, q.get('tab'));
     return;
   }
@@ -564,7 +565,7 @@ function renderProfile() {
     del.addEventListener('click', async () => {
       const ok = await confirmSheet({
         title: 'Delete my will?',
-        text: 'This permanently deletes your will: every line, hidden part, comment, person with access, confirmation and the access log. People you invited lose access. This cannot be undone.',
+        text: 'This permanently deletes your will: every line, hidden part, comment, password and secret, person with access, confirmation and the access log. People you invited lose access. This cannot be undone.',
         ok: 'Delete forever', danger: true, typeWord: 'DELETE'
       });
       if (!ok) return;
@@ -599,7 +600,7 @@ async function deleteMyWill() {
     ops.push({ t: 'delete', ref: doc(db, 'access', d.id, 'wills', w) });
     ops.push({ t: 'delete', ref: d.ref });
   });
-  for (const sub of ['confirmations', 'log']) {
+  for (const sub of ['confirmations', 'log', 'secrets']) {
     const s = await getDocs(collection(db, 'wills', w, sub));
     s.forEach((d) => ops.push({ t: 'delete', ref: d.ref }));
   }
@@ -782,7 +783,7 @@ function renderPrivacy() {
           'From your Google account: your name, email address and profile photo.',
           'If the app owner approves you to create a will: your email address and when you were approved.',
           'If you ask for access, your name, email address and the time you asked are kept. The request is removed when you cancel it or an admin approves it; if an admin rejects it, it is kept with the date of the rejection so you can ask again after 24 hours.',
-          'What you and the people you invite write: will lines (instructions, settlements, suggestions), contacts, assignments and statuses, comments, passing confirmations, an access log (who opened the will, revealed hidden parts, commented or changed things, and when), and in-app notifications.',
+          'What you and the people you invite write: will lines (instructions, settlements, suggestions), contacts, assignments and statuses, comments, passing confirmations, an access log (who opened the will, revealed hidden parts, commented or changed things, and when), in-app notifications, and passwords and secrets you save (only you can see them until your will unlocks).',
           'For lines hidden with a password, the hidden part is encrypted in your browser before it is saved. The password itself is never stored or sent anywhere. A readable copy is kept for the owner and co-wills, and for everyone with access once the will is unlocked.'),
         sec('Where it is stored',
           "In Google Firebase (Cloud Firestore), in Google's Doha, Qatar data centre (me-central1). Google encrypts the data at rest."),

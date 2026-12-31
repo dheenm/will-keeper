@@ -10,7 +10,7 @@ Static files only (GitHub Pages, no build step). Firebase Auth (Google) + Cloud 
 | `index.html` | App shell, PWA meta tags, 15 s load-failure fallback |
 | `styles.css` | Themes as CSS custom properties (default Navy & Brass; picked in Profile → Appearance), mobile-first |
 | `app.js` | Entry module: auth, router, Login, Home, Notifications, Profile, Who can create a will (admin), Privacy |
-| `will.js` | Will screen, line details, add/edit line, hide/unhide/assign, people & unlock, access log |
+| `will.js` | Will screen, line details, add/edit line, hide/unhide/assign, people & unlock, access log, passwords & secrets |
 | `state.js` | Session state, notifications/log writers, batched writes |
 | `ui.js` | Safe DOM helper, icons, sheets, toasts, time formatting |
 | `csv.js` | CSV import: decoding (UTF-8, windows-1252 fallback), parsing and validation of will lines |
@@ -22,7 +22,7 @@ Static files only (GitHub Pages, no build step). Firebase Auth (Google) + Cloud 
 | `manifest.webmanifest` | Install-to-home-screen manifest |
 | `icons/` | Home-screen icons (`icon-192.png`, `icon-512.png`, `apple-touch-icon.png`); binary, so they are uploaded through the GitHub website |
 
-When you change any `.js`/`.css` file, bump the `?v=` number (currently `?v=9`) in `index.html` and in every `import … from './x.js?v=9'` so phones fetch the new version.
+When you change any `.js`/`.css` file, bump the `?v=` number (currently `?v=10`) in `index.html` and in every `import … from './x.js?v=10'` so phones fetch the new version.
 
 The version (`APP_VERSION` and `APP_DATE` in `state.js`) shows on the sign-in screen and at the bottom of Profile; bump `APP_VERSION` and the `?v=` number together on every release.
 
@@ -36,6 +36,7 @@ The version (`APP_VERSION` and `APP_DATE` in `state.js`) shows on the sign-in sc
     - `comments/{id}`
   - `confirmations/{email}` — passing confirmations by trusted people.
   - `log/{id}` — access log (owner-only).
+  - `secrets/{id}` — passwords & secrets (`title`, `username`, `secret`, `notes`, `order`, `createdAt`, `updatedAt`); only the owner can read or change them; everyone with access (co-wills and viewers) can read them once the will is unlocked.
 - `access/{email}/wills/{willId}` — "shared with me" index.
 - `inbox/{email}/items/{id}` — in-app notifications.
 - `allowed/{email}` — who may create a will (`email`, `addedAt`, `addedBy`); only admins can change it.
