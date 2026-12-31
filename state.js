@@ -1,5 +1,5 @@
-import { db, doc, getDoc, setDoc, collection, writeBatch, serverTimestamp } from './fb.js?v=7';
-import { dayKey } from './ui.js?v=7';
+import { db, doc, getDoc, setDoc, collection, writeBatch, serverTimestamp } from './fb.js?v=8';
+import { dayKey, toMillis } from './ui.js?v=8';
 
 export const session = {
   user: null,
@@ -20,7 +20,7 @@ export const session = {
 export const ADMIN_EMAILS = ['dheenjaabir@gmail.com', 'chatmealways@gmail.com'];
 
 // Shown in the app; must equal the ?v= number in index.html and every import.
-export const APP_VERSION = 7;
+export const APP_VERSION = 8;
 export const APP_DATE = '31 Dec 2026';
 
 /* ---------- themes ---------- */
@@ -90,6 +90,21 @@ export async function refreshApproval() {
   return session.isApproved;
 }
 
+/* ---------- access requests ---------- */
+// After a rejection the requester may ask again once this much time has passed (mirrors the rules' 24 h).
+export const REQUEST_RETRY_MS = 24 * 60 * 60 * 1000;
+
+// State of the signed-in user's own request for the Home card:
+// 'none' | 'pending' | 'rejected-wait' (retryAt not reached) | 'rejected-open'.
+export function requestState(req, nowMs) {
+  if (!req) return { state: 'none', retryAt: 0 };
+  if ((req.status || 'pending') !== 'rejected') return { state: 'pending', retryAt: 0 };
+  const retryAt = toMillis(req.decidedAt) + REQUEST_RETRY_MS;
+  return { state: nowMs > retryAt ? 'rejected-open' : 'rejected-wait', retryAt };
+}
+
+export function isPendingRequest(r) { return (r.status || 'pending') === 'pending'; }
+
 /* ---------- writes ---------- */
 // Batch sizes, from the rules' limit of 20 document lookups per batched write:
 // owner creates/updates cost 1 lookup each, owner deletes none; co-will writes cost up to 3.
@@ -126,8 +141,9 @@ export function planBatches(ops, size, deleteSize = size) {
   return batches;
 }
 
-// Commits ops in order, batch by batch (see planBatches).
-export async function commitOps(ops, size, deleteSize = size) {
+// Commits ops in order, batch by batch (see planBatches). onProgress(n) gets the number of ops saved so far.
+export async function commitOps(ops, size, deleteSize = size, onProgress) {
+  let done = 0;
   for (const batch of planBatches(ops, size, deleteSize)) {
     const b = writeBatch(db);
     for (const o of batch) {
@@ -136,6 +152,8 @@ export async function commitOps(ops, size, deleteSize = size) {
       else b.delete(o.ref);
     }
     await b.commit();
+    done += batch.length;
+    if (onProgress) onProgress(done);
   }
 }
 

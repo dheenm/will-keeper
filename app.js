@@ -1,16 +1,16 @@
 import {
   auth, db, provider, signInWithPopup, onAuthStateChanged, signOut,
   doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, query, orderBy, limit, onSnapshot, writeBatch, serverTimestamp
-} from './fb.js?v=7';
+} from './fb.js?v=8';
 import {
   h, icon, chip, avatar, go, setRouter, toast, toastError, busy, confirmSheet, closeAllSheets,
-  fmtTime, fmtDay, fmtDate, dayKey, topBar, loadingView, emptyState
-} from './ui.js?v=7';
+  fmtTime, fmtDay, fmtDate, dayKey, toMillis, topBar, loadingView, emptyState
+} from './ui.js?v=8';
 import {
   session, onSession, emitSession, onLeave, runLeave, cleanEmail, firstName, plural, commitOps, BATCH,
-  ADMIN_EMAILS, APP_VERSION, APP_DATE, THEMES, THEME_NAMES, DEFAULT_THEME, themeId, applyTheme, refreshApproval, PROFILE_DEFAULTS, ROLE_LABEL, ROLE_CHIP, profile, visibleInbox, unreadBadgeCount, unreadForWill
-} from './state.js?v=7';
-import { getCtx, releaseCtx, clearSecrets, willScreen, lineScreen, editScreen, peopleScreen, logScreen, imAlive } from './will.js?v=7';
+  ADMIN_EMAILS, requestState, isPendingRequest, REQUEST_RETRY_MS, APP_VERSION, APP_DATE, THEMES, THEME_NAMES, DEFAULT_THEME, themeId, applyTheme, refreshApproval, PROFILE_DEFAULTS, ROLE_LABEL, ROLE_CHIP, profile, visibleInbox, unreadBadgeCount, unreadForWill
+} from './state.js?v=8';
+import { getCtx, releaseCtx, clearSecrets, willScreen, lineScreen, editScreen, peopleScreen, logScreen, imAlive } from './will.js?v=8';
 
 window.__wkReady = true;
 applyTheme(DEFAULT_THEME);
@@ -192,10 +192,11 @@ function adminButton() {
   const badge = h('span', { class: 'badge', hidden: true });
   const btn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Admin', onClick: () => go('#/admin') }, icon('shield'), badge);
   const draw = () => {
-    const n = session.requests.length;
+    const n = session.requests.filter(isPendingRequest).length;
+    const label = `${n}${session.requests.length >= 50 ? '+' : ''}`;
     badge.hidden = !n;
-    badge.textContent = n >= 50 ? '50+' : String(n);
-    btn.setAttribute('aria-label', n ? `Admin, ${n >= 50 ? '50+' : n} pending requests` : 'Admin');
+    badge.textContent = label;
+    btn.setAttribute('aria-label', n ? `Admin, ${label} pending requests` : 'Admin');
   };
   draw();
   onLeave(onSession(draw));
@@ -276,24 +277,30 @@ function renderHome() {
       } catch (e) { toastError(e); }
     });
     const unknown = session.isApproved === null;
-    const pending = !unknown && myReq && myReq !== 'error';
+    const rs = !unknown && myReq !== 'error' ? requestState(myReq, Date.now()) : { state: 'unknown', retryAt: 0 };
     const actions = [];
-    if (!unknown && !myReq) {
-      const ask = h('button', { class: 'btn btn-primary', type: 'button' }, 'Request access');
+    if (rs.state === 'none' || rs.state === 'rejected-wait' || rs.state === 'rejected-open') {
+      const ask = h('button', { class: 'btn btn-primary', type: 'button', disabled: rs.state === 'rejected-wait' }, 'Request access');
       ask.addEventListener('click', async () => {
         try {
           await busy(ask, 'Sending…', () => setDoc(doc(db, 'requests', session.myEmail), {
-            email: session.myEmail, name: session.myName.slice(0, 200), uid: session.uid, at: serverTimestamp()
+            email: session.myEmail, name: session.myName.slice(0, 200), uid: session.uid, at: serverTimestamp(), status: 'pending'
           }));
           if (!alive) return;
           toast('Request sent.');
           drawInvite();
-        } catch (e) { toastError(e); }
+        } catch (e) {
+          // A device clock running ahead can make the 24-hour wait look over before the server agrees.
+          if (rs.state === 'rejected-open' && String((e && e.code) || '').includes('permission-denied')) {
+            toast('Please try again a little later.', 'error');
+            if (alive) drawInvite();
+          } else toastError(e);
+        }
       });
       actions.push(ask);
     }
     actions.push(again);
-    if (pending) {
+    if (rs.state === 'pending') {
       const cancel = h('button', { class: 'btn btn-ghost', type: 'button' }, 'Cancel request');
       cancel.addEventListener('click', async () => {
         try {
@@ -307,7 +314,9 @@ function renderHome() {
     }
     let body;
     if (unknown) body = [h('p', { class: 'muted' }, 'Check your connection and try again.')];
-    else if (pending) body = [h('p', { class: 'muted' }, `Request sent on ${fmtDate(myReq.at) || 'today'}. You can create your will once an admin approves it.`)];
+    else if (rs.state === 'pending') body = [h('p', { class: 'muted' }, `Request sent on ${fmtDate(myReq.at) || 'today'}. You can create your will once an admin approves it.`)];
+    else if (rs.state === 'rejected-wait') body = [h('p', { class: 'muted' }, `Your request was not approved. You can ask again after ${fmtTime(rs.retryAt)}.`)];
+    else if (rs.state === 'rejected-open') body = [h('p', { class: 'muted' }, 'Your last request was not approved. You can ask again now.')];
     else body = [h('p', { class: 'muted' }, 'Ask the app owner to approve this Google account:'), h('p', { class: 'select-all' }, session.myEmail)];
     mineBox.replaceChildren(
       icon('lock', 'ic-xl hero-ic'),
@@ -672,17 +681,20 @@ function renderAdmin(tabParam) {
 
   const requestRow = (r) => {
     const em = r.email || r.id;
-    const dec = h('button', { class: 'btn btn-small btn-danger-ghost', type: 'button' }, 'Decline');
-    dec.addEventListener('click', async () => {
-      const ok = await confirmSheet({ title: `Decline ${r.name || em}?`, text: 'Their request is removed. They can ask again later.', ok: 'Decline', danger: true });
+    const rej = h('button', { class: 'btn btn-small btn-danger-ghost', type: 'button' }, 'Reject');
+    rej.addEventListener('click', async () => {
+      const ok = await confirmSheet({ title: `Reject ${r.name || em}?`, text: 'They can ask again after 24 hours.', ok: 'Reject', danger: true });
       if (!ok) return;
-      try { await busy(dec, 'Declining…', () => deleteDoc(doc(db, 'requests', em))); toast('Request declined.'); } catch (ex) { toastError(ex); }
+      try {
+        await busy(rej, 'Rejecting…', () => updateDoc(doc(db, 'requests', em), { status: 'rejected', decidedAt: serverTimestamp(), decidedBy: session.myEmail }));
+        toast('Request rejected.');
+      } catch (ex) { toastError(ex); }
     });
     return personRow([
       h('strong', {}, r.name || em),
       h('span', { class: 'muted small' }, em),
       h('span', { class: 'muted small' }, `Requested ${fmtTime(r.at)}`)
-    ], [approveBtn(em, 'Approve', 'btn-primary'), dec]);
+    ], [approveBtn(em, 'Approve', 'btn-primary'), rej]);
   };
 
   const approvedRow = (x) => personRow([
@@ -694,15 +706,17 @@ function renderAdmin(tabParam) {
     const em = cleanEmail(u.email);
     const isAdm = ADMIN_EMAILS.includes(em);
     const isOk = allowed.some((x) => x.id === em);
-    const asked = session.requests.some((r) => r.id === em);
-    const status = isAdm ? 'Admin' : isOk ? 'Approved' : asked ? 'Requested' : 'Not approved';
+    const req = session.requests.find((r) => r.id === em);
+    const rejected = req && !isPendingRequest(req);
+    const status = isAdm ? 'Admin' : isOk ? 'Approved' : req ? (rejected ? 'Rejected' : 'Requested') : 'Not approved';
     let action = null;
     if (em && !isAdm) action = isOk ? removeBtn(em, 'Remove approval') : approveBtn(em, 'Approve', 'btn-secondary');
     return personRow([
       h('strong', {}, u.name || em || 'Unknown'),
       em ? h('span', { class: 'muted small' }, em) : null,
       h('span', { class: 'muted small' }, u.createdAt ? `Joined ${fmtDate(u.createdAt)}` : 'Joined date unknown'),
-      h('div', { class: 'chips' }, chip(status, 'chip-neutral'))
+      h('div', { class: 'chips' }, chip(status, 'chip-neutral')),
+      status === 'Rejected' ? h('span', { class: 'muted small' }, `Can ask again after ${fmtTime(toMillis(req.decidedAt) + REQUEST_RETRY_MS)}`) : null
     ], action ? [action] : null);
   };
 
@@ -715,14 +729,15 @@ function renderAdmin(tabParam) {
 
   const draw = () => {
     if (!alive) return;
-    const n = session.requests.length;
+    const pendingReqs = session.requests.filter(isPendingRequest);
+    const n = pendingReqs.length;
     tabsBox.replaceChildren(...ADMIN_TABS.map(([k, label]) => h('button', {
       class: 'filter-chip' + (tab === k ? ' active' : ''), type: 'button', 'aria-pressed': String(tab === k),
       onClick: () => { tab = k; history.replaceState(null, '', `#/admin?tab=${k}`); draw(); }
-    }, `${label} `, k === 'requests' && n ? h('span', { class: 'count' }, n >= 50 ? '50+' : String(n)) : null)));
+    }, `${label} `, k === 'requests' && n ? h('span', { class: 'count' }, `${n}${session.requests.length >= 50 ? '+' : ''}`) : null)));
     if (tab === 'requests') {
       content.replaceChildren(n
-        ? h('div', { class: 'list' }, session.requests.map(requestRow))
+        ? h('div', { class: 'list' }, pendingReqs.map(requestRow))
         : emptyState('No pending requests.'));
     } else if (tab === 'approved') {
       const list = allowed === null ? loadingView()
@@ -766,7 +781,7 @@ function renderPrivacy() {
         sec('What is stored',
           'From your Google account: your name, email address and profile photo.',
           'If the app owner approves you to create a will: your email address and when you were approved.',
-          'If you ask for access, your name, email address and the time of the request are kept until an admin answers or you cancel it.',
+          'If you ask for access, your name, email address and the time you asked are kept. The request is removed when you cancel it or an admin approves it; if an admin rejects it, it is kept with the date of the rejection so you can ask again after 24 hours.',
           'What you and the people you invite write: will lines (instructions, settlements, suggestions), contacts, assignments and statuses, comments, passing confirmations, an access log (who opened the will, revealed hidden parts, commented or changed things, and when), and in-app notifications.',
           'For lines hidden with a password, the hidden part is encrypted in your browser before it is saved. The password itself is never stored or sent anywhere. A readable copy is kept for the owner and co-wills, and for everyone with access once the will is unlocked.'),
         sec('Where it is stored',

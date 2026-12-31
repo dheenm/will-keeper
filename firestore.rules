@@ -81,16 +81,30 @@ service cloud.firestore {
     }
 
     match /requests/{email} {
+      function validNew(d) {
+        return d.keys().hasAll(['email', 'name', 'uid', 'at', 'status'])
+          && d.keys().hasOnly(['email', 'name', 'uid', 'at', 'status'])
+          && d.email == email
+          && d.uid == request.auth.uid
+          && d.at == request.time
+          && str(d.name, 200)
+          && d.status == 'pending';
+      }
       allow read: if isAdmin() || (signedIn() && myEmail() == email);
-      allow create: if signedIn() && myEmail() == email
-        && request.resource.data.keys().hasAll(['email', 'name', 'uid', 'at'])
-        && request.resource.data.keys().hasOnly(['email', 'name', 'uid', 'at'])
-        && request.resource.data.email == email
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.at == request.time
-        && str(request.resource.data.name, 200)
-        && !isApproved();
-      allow delete: if isAdmin() || (signedIn() && myEmail() == email);
+      allow create: if signedIn() && myEmail() == email && validNew(request.resource.data) && !isApproved();
+      allow update: if (signedIn() && myEmail() == email
+            && resource.data.get('status', 'pending') == 'rejected'
+            && request.time > resource.data.decidedAt + duration.value(24, 'h')
+            && validNew(request.resource.data)
+            && !isApproved())
+        || (isAdmin()
+            && resource.data.get('status', 'pending') == 'pending'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt', 'decidedBy'])
+            && request.resource.data.status == 'rejected'
+            && request.resource.data.decidedAt == request.time
+            && request.resource.data.decidedBy == myEmail());
+      allow delete: if isAdmin()
+        || (signedIn() && myEmail() == email && resource.data.get('status', 'pending') == 'pending');
     }
 
     match /access/{email}/wills/{w} {

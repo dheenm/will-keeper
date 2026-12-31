@@ -1,16 +1,17 @@
 import {
   db, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, query, orderBy, limit,
   onSnapshot, writeBatch, serverTimestamp, increment
-} from './fb.js?v=7';
+} from './fb.js?v=8';
 import {
   h, icon, chip, go, toast, toastError, busy, openSheet, confirmSheet, askPassword, passwordField,
   fmtTime, fmtDate, toMillis, topBar, loadingView, messageCard, noAccessView, emptyState, friendlyError, cancelledError
-} from './ui.js?v=7';
-import { encryptPayload, decryptPayload } from './crypto.js?v=7';
+} from './ui.js?v=8';
+import { encryptPayload, decryptPayload } from './crypto.js?v=8';
+import { decodeCsvBytes, planImport, MAX_FILE_BYTES } from './csv.js?v=8';
 import {
   session, onLeave, cleanEmail, firstName, plural, commitOps, BATCH, refreshApproval, notify, notifyMany, logAction,
   ROLE_LABEL, ROLE_CHIP
-} from './state.js?v=7';
+} from './state.js?v=8';
 
 const TABS = ['instructions', 'settlements', 'suggestions'];
 const TAB_LABEL = { instructions: 'Instructions', settlements: 'Settlements', suggestions: 'Suggestions' };
@@ -379,7 +380,24 @@ class WillCtx {
   stamp() {
     return { updatedAt: serverTimestamp(), updatedByName: session.myName, updatedByEmail: session.myEmail };
   }
-  commit(ops) { return this.isOwner ? commitOps(ops, BATCH.owner, BATCH.deletes) : commitOps(ops, BATCH.cowill); }
+  commit(ops, onProgress) {
+    return this.isOwner ? commitOps(ops, BATCH.owner, BATCH.deletes, onProgress) : commitOps(ops, BATCH.cowill, BATCH.cowill, onProgress);
+  }
+
+  // Fields of a brand-new line, shared by Add line and CSV import (must satisfy validLine in the rules).
+  newLineData(form, order) {
+    const kind = form.tab === 'settlements' ? (form.kind || 'mandatory') : '';
+    return {
+      tab: form.tab, kind, order,
+      ...payloadFor('line', form),
+      status: form.status,
+      statusByName: session.myName, statusByEmail: session.myEmail, statusAt: serverTimestamp(),
+      hidden: {},
+      commentCount: 0, lastCommentAt: null,
+      createdAt: serverTimestamp(),
+      ...this.stamp()
+    };
+  }
 
   async loadedEntry(line) {
     let e = this.ensureParts(line);
@@ -596,16 +614,7 @@ class WillCtx {
     const kind = form.tab === 'settlements' ? (form.kind || 'mandatory') : '';
     if (!line) {
       const ref = doc(collection(db, 'wills', this.w, 'lines'));
-      await setDoc(ref, {
-        tab: form.tab, kind, order: Date.now(),
-        ...payloadFor('line', form),
-        status: form.status,
-        statusByName: session.myName, statusByEmail: session.myEmail, statusAt: serverTimestamp(),
-        hidden: {},
-        commentCount: 0, lastCommentAt: null,
-        createdAt: serverTimestamp(),
-        ...this.stamp()
-      });
+      await setDoc(ref, this.newLineData(form, Date.now()));
       return { id: ref.id, assigneeChanged: !!form.assigneeEmail, assignmentPublic: true };
     }
     const H = line.hidden || {};
@@ -688,6 +697,32 @@ class WillCtx {
     b.delete(doc(db, 'wills', this.w, 'lines', line.id, 'comments', commentId));
     b.update(this.lineRef(line.id), { commentCount: increment(-1), lastCommentAt: serverTimestamp() });
     await b.commit();
+  }
+
+  /* ----- CSV import ----- */
+  // lines: planImport(...).lines. Each line is its own batch group. Returns { saved, total, error }.
+  async importLines(lines, onProgress) {
+    const base = Date.now();
+    const ops = lines.map((l, i) => {
+      const ref = doc(collection(db, 'wills', this.w, 'lines'));
+      return { t: 'set', g: ref.id, ref, data: this.newLineData(l, base + i), line: l };
+    });
+    let saved = 0;
+    let error = null;
+    try {
+      await this.commit(ops, (n) => { saved = n; if (onProgress) onProgress(n, ops.length); });
+    } catch (e) { error = e; }
+    if (saved) {
+      this.afterEdit(`imported ${saved === 1 ? 'a line' : saved + ' lines'}`, saved === 1 ? ops[0].ref.id : '');
+      const per = new Map();
+      ops.slice(0, saved).forEach((o) => {
+        const em = o.line.assigneeEmail;
+        if (em) per.set(em, [...(per.get(em) || []), o.ref.id]);
+      });
+      per.forEach((ids, em) => notify(em, this.notifyData('assigned',
+        `${session.myName} assigned you ${plural(ids.length, 'line')} in ${this.willNameFor(em)}.`, ids.length === 1 ? ids[0] : '')));
+    }
+    return { saved, total: ops.length, error };
   }
 
   /* ----- passing confirmations ----- */
@@ -1063,6 +1098,7 @@ function buildWill(c, tab) {
     actions.push(h('button', { class: 'pill', type: 'button', onClick: () => go(`#/will/${c.w}/people`) }, icon('people'), 'People'));
   }
   if (c.isOwner) actions.push(h('button', { class: 'pill', type: 'button', onClick: () => go(`#/will/${c.w}/log`) }, icon('doc'), 'Log'));
+  if (c.canWrite) actions.push(h('button', { class: 'pill', type: 'button', onClick: () => importSheet(c) }, icon('upload'), 'Import'));
   const cp = confirmPill(c);
   if (cp) actions.push(cp);
 
@@ -1211,6 +1247,108 @@ function hideSheet(c, lines) {
       h('div', { class: 'sheet-actions' }, h('button', { class: 'btn btn-ghost', type: 'button', onClick: close }, 'Cancel'), applyBtn));
     form.addEventListener('change', sync);
     return form;
+  });
+}
+
+const TAB_COUNT_LABEL = { instructions: 'Instructions', settlements: 'Settlements', suggestions: 'Suggestions' };
+
+function importSheet(c) {
+  openSheet('Import lines from Excel', (close) => {
+    let plan = null;
+    let running = false;
+    const step = (t) => h('li', {}, t);
+    const file = h('input', { class: 'input', type: 'file', accept: '.csv,text/csv', 'aria-label': 'Choose a CSV file' });
+    const err = h('p', { class: 'field-error', role: 'alert' });
+    const preview = h('div', { class: 'stack' });
+    const progress = h('p', { class: 'muted small', role: 'status' });
+    const importBtn = h('button', { class: 'btn btn-primary', type: 'button', hidden: true }, 'Import');
+
+    const showPlan = (warning) => {
+      const items = [
+        ...plan.skipped.map((x) => ({ row: x.row, text: `skipped — ${x.reason}` })),
+        ...plan.warnings.map((x) => ({ row: x.row, text: x.reason }))
+      ].sort((a, b) => a.row - b.row);
+      const n = plan.lines.length;
+      const t = plan.byTab;
+      const notes = [];
+      if (plan.examples) notes.push(`Skipped ${plural(plan.examples, 'example row')}.`);
+      if (plan.duplicates) notes.push(`Skipped ${plural(plan.duplicates, 'duplicate row')}.`);
+      preview.replaceChildren(...[
+        warning ? h('div', { class: 'banner warn' }, h('p', {}, warning)) : null,
+        h('p', {}, h('strong', {}, `Ready to import ${plural(n, 'line')}: ${t.instructions} ${TAB_COUNT_LABEL.instructions}, ${t.settlements} ${TAB_COUNT_LABEL.settlements}, ${t.suggestions} ${TAB_COUNT_LABEL.suggestions}.`)),
+        notes.length ? h('p', { class: 'muted small' }, notes.join(' ')) : null,
+        items.length ? h('ul', { class: 'plain-list small' },
+          items.slice(0, 20).map((x) => h('li', {}, `Row ${x.row}: ${x.text}`)),
+          items.length > 20 ? h('li', {}, `…and ${items.length - 20} more`) : null) : null
+      ].filter(Boolean));
+      importBtn.textContent = `Import ${plural(n, 'line')}`;
+      importBtn.hidden = !n;
+      importBtn.disabled = !n;
+    };
+
+    file.addEventListener('change', async () => {
+      err.textContent = '';
+      progress.textContent = '';
+      preview.replaceChildren();
+      importBtn.hidden = true;
+      plan = null;
+      const f = file.files && file.files[0];
+      if (!f) return;
+      if (f.size > MAX_FILE_BYTES) { err.textContent = 'This file is larger than 1 MB. Split it into smaller files.'; return; }
+      try {
+        const { text, warning } = decodeCsvBytes(new Uint8Array(await f.arrayBuffer()));
+        const existing = c.lines.map((l) => ({ tab: TABS.includes(l.tab) ? l.tab : 'instructions', text: l.text || '' }));
+        const p = planImport(text, { existing, assignees: c.accessPeople() });
+        if (p.error) { err.textContent = p.error; return; }
+        plan = p;
+        showPlan(warning);
+      } catch (e) {
+        console.warn(e);
+        err.textContent = "Couldn't read this file. Save it as CSV UTF-8 and try again.";
+      }
+    });
+
+    importBtn.addEventListener('click', async () => {
+      if (running || !plan || !plan.lines.length) return;
+      running = true;
+      importBtn.disabled = true;
+      file.disabled = true;
+      err.textContent = '';
+      const total = plan.lines.length;
+      progress.textContent = `Importing 0 of ${total}…`;
+      const r = await c.importLines(plan.lines, (n) => { progress.textContent = `Importing ${n} of ${total}…`; });
+      if (r.error) {
+        console.warn(r.error);
+        const msg = `Imported ${r.saved} of ${r.total}. The rest were not saved.`;
+        progress.textContent = '';
+        err.textContent = msg;
+        toast(msg, 'error');
+        // Choosing the file again skips the saved lines as duplicates.
+        running = false;
+        plan = null;
+        importBtn.hidden = true;
+        file.disabled = false;
+        file.value = '';
+        return;
+      }
+      toast(`Imported ${plural(r.saved, 'line')}.`);
+      close();
+    });
+
+    return h('div', { class: 'stack' },
+      h('ol', { class: 'plain-list' },
+        step('Download the template.'),
+        step('Fill one line per row in Excel. Tab is Instructions, Settlements or Suggestions; Status is Not started, In progress or Done; Assign to must be the email of you or someone on your People list.'),
+        step('Type phone numbers with + and spaces, e.g. +974 5555 1234, so Excel keeps them.'),
+        step('Save as "CSV UTF-8 (Comma delimited)".'),
+        step('Choose the file here.')),
+      h('p', { class: 'note' }, 'To hide lines, import them first, then use Select → Hide.'),
+      h('a', { class: 'btn btn-secondary', href: 'import-template.csv?v=8', download: 'import-template.csv' }, 'Download template'),
+      h('label', { class: 'field' }, h('span', { class: 'label' }, 'CSV file'), file),
+      err,
+      preview,
+      progress,
+      h('div', { class: 'sheet-actions' }, h('button', { class: 'btn btn-ghost', type: 'button', onClick: close }, 'Cancel'), importBtn));
   });
 }
 
