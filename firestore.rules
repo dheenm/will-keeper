@@ -1,0 +1,154 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+    function myEmail() { return request.auth.token.email.lower(); }
+    function willPath(w) { return /databases/$(database)/documents/wills/$(w); }
+    function personPath(w, e) { return /databases/$(database)/documents/wills/$(w)/people/$(e); }
+    function confPath(w, e) { return /databases/$(database)/documents/wills/$(w)/confirmations/$(e); }
+    function sealedPath(w, l, p) { return /databases/$(database)/documents/wills/$(w)/lines/$(l)/sealed/$(p); }
+    function isOwner(w) { return signedIn() && request.auth.uid == w; }
+    function isPerson(w) { return signedIn() && exists(personPath(w, myEmail())); }
+    function isCoWill(w) { return isPerson(w) && get(personPath(w, myEmail())).data.role == 'cowill'; }
+    function isTrusted(w) { return isPerson(w) && get(personPath(w, myEmail())).data.get('trusted', false) == true; }
+    function canEdit(w) { return isOwner(w) || isCoWill(w); }
+    function canView(w) { return isOwner(w) || isPerson(w); }
+    function willUnlocked(w) { return get(willPath(w)).data.get('unlocked', false) == true; }
+    function onlyChanged(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+    function str(s, max) { return s is string && s.size() <= max; }
+    function isAssignee(w, l) {
+      return resource.data.get('assigneeEmail', '') == myEmail()
+        || (exists(sealedPath(w, l, 'assignment')) && get(sealedPath(w, l, 'assignment')).data.get('assigneeEmail', '') == myEmail())
+        || (exists(sealedPath(w, l, 'line')) && get(sealedPath(w, l, 'line')).data.get('assigneeEmail', '') == myEmail());
+    }
+    function validProof(w, by) {
+      return by is list && by.size() == 3
+        && by[0] is string && by[1] is string && by[2] is string
+        && by[0] != by[1] && by[0] != by[2] && by[1] != by[2]
+        && exists(confPath(w, by[0])) && exists(confPath(w, by[1])) && exists(confPath(w, by[2]));
+    }
+    function validLine(d) {
+      return d.tab in ['instructions', 'settlements', 'suggestions']
+        && d.status in ['not_started', 'in_progress', 'done']
+        && str(d.text, 5000) && str(d.contactName, 200) && str(d.contactNumber, 100)
+        && str(d.assigneeEmail, 320) && str(d.assigneeName, 200);
+    }
+    function recipientHasAccess(w, e) {
+      return getAfter(willPath(w)).data.ownerEmail == e || existsAfter(personPath(w, e));
+    }
+
+    match /users/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    match /access/{email}/wills/{w} {
+      allow read: if signedIn() && (myEmail() == email || request.auth.uid == w);
+      allow create, update, delete: if isOwner(w);
+    }
+
+    match /inbox/{email}/items/{id} {
+      allow read, delete: if signedIn() && myEmail() == email;
+      allow update: if signedIn() && myEmail() == email && onlyChanged(['read']);
+      allow create: if signedIn()
+        && request.resource.data.willId is string
+        && request.resource.data.byEmail == myEmail()
+        && request.resource.data.at == request.time
+        && request.resource.data.read == false
+        && str(request.resource.data.text, 300)
+        && canView(request.resource.data.willId)
+        && recipientHasAccess(request.resource.data.willId, email);
+    }
+
+    match /wills/{w} {
+      allow read: if canView(w);
+      allow create: if isOwner(w)
+        && request.resource.data.ownerUid == w
+        && request.resource.data.ownerEmail == myEmail()
+        && request.resource.data.unlocked == false;
+      allow delete: if isOwner(w);
+      allow update: if (isOwner(w)
+            && request.resource.data.ownerUid == w
+            && request.resource.data.ownerEmail == resource.data.ownerEmail)
+        || (isCoWill(w) && onlyChanged(['lastEditedByName', 'lastEditedByEmail', 'lastEditedAt', 'updatedAt']))
+        || (isPerson(w) && onlyChanged(['unlocked', 'unlockedAt', 'unlockedBy'])
+            && request.resource.data.unlocked == true
+            && request.resource.data.unlockedAt == request.time
+            && validProof(w, request.resource.data.unlockedBy));
+
+      match /people/{email} {
+        allow read: if canEdit(w) || (signedIn() && myEmail() == email);
+        allow create: if isOwner(w)
+          && email != myEmail()
+          && request.resource.data.email == email
+          && request.resource.data.role in ['cowill', 'viewer'];
+        allow update: if (isOwner(w)
+              && request.resource.data.email == email
+              && request.resource.data.role in ['cowill', 'viewer'])
+          || (signedIn() && myEmail() == email && onlyChanged(['name', 'lastSeenAt']));
+        allow delete: if isOwner(w);
+      }
+
+      match /confirmations/{email} {
+        allow read: if canView(w);
+        allow create: if isTrusted(w)
+          && myEmail() == email
+          && request.resource.data.email == email
+          && request.resource.data.at == request.time;
+        allow delete: if isOwner(w) || (signedIn() && myEmail() == email);
+      }
+
+      match /log/{id} {
+        allow read, delete: if isOwner(w);
+        allow create: if canView(w)
+          && request.resource.data.email == myEmail()
+          && request.resource.data.at == request.time
+          && str(request.resource.data.action, 40);
+      }
+
+      match /lines/{l} {
+        allow read: if canView(w);
+        allow create: if canEdit(w) && validLine(request.resource.data);
+        allow delete: if canEdit(w);
+        allow update: if (canEdit(w) && validLine(request.resource.data))
+          || (isPerson(w)
+              && onlyChanged(['status', 'statusByName', 'statusByEmail', 'statusAt'])
+              && request.resource.data.status in ['not_started', 'in_progress', 'done']
+              && request.resource.data.statusByEmail == myEmail()
+              && request.resource.data.statusAt == request.time
+              && isAssignee(w, l))
+          || (isPerson(w)
+              && onlyChanged(['commentCount', 'lastCommentAt'])
+              && (request.resource.data.commentCount == resource.data.get('commentCount', 0) + 1
+                  || request.resource.data.commentCount == resource.data.get('commentCount', 0) - 1));
+
+        match /secret/{part} {
+          allow read: if canEdit(w)
+            || (isPerson(w) && (resource.data.mode in ['tap', 'password']
+                || (resource.data.mode == 'only' && myEmail() in resource.data.visibleTo)
+                || willUnlocked(w)));
+          allow write: if canEdit(w) && part in ['line', 'contact', 'assignment'];
+        }
+
+        match /sealed/{part} {
+          allow read: if canEdit(w) || (isPerson(w) && willUnlocked(w));
+          allow write: if canEdit(w) && part in ['line', 'contact', 'assignment'];
+        }
+
+        match /comments/{c} {
+          allow read: if canView(w);
+          allow create: if canView(w)
+            && request.resource.data.authorEmail == myEmail()
+            && request.resource.data.at == request.time
+            && str(request.resource.data.text, 2000)
+            && request.resource.data.text.size() > 0;
+          allow delete: if canEdit(w) || (signedIn() && resource.data.authorEmail == myEmail());
+        }
+      }
+    }
+  }
+}

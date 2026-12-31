@@ -1,7 +1,7 @@
 {
   "name": "Will Keeper",
   "short_name": "Will Keeper",
-  "description": "Will Keeper sign-in test",
+  "description": "Your wishes, shared only with the people you trust.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
