@@ -1,16 +1,16 @@
 import {
   auth, db, provider, signInWithPopup, onAuthStateChanged, signOut,
   doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, query, orderBy, limit, onSnapshot, writeBatch, serverTimestamp
-} from './fb.js?v=8';
+} from './fb.js?v=9';
 import {
   h, icon, chip, avatar, go, setRouter, toast, toastError, busy, confirmSheet, closeAllSheets,
   fmtTime, fmtDay, fmtDate, dayKey, toMillis, topBar, loadingView, emptyState
-} from './ui.js?v=8';
+} from './ui.js?v=9';
 import {
   session, onSession, emitSession, onLeave, runLeave, cleanEmail, firstName, plural, commitOps, BATCH,
   ADMIN_EMAILS, requestState, isPendingRequest, REQUEST_RETRY_MS, APP_VERSION, APP_DATE, THEMES, THEME_NAMES, DEFAULT_THEME, themeId, applyTheme, refreshApproval, PROFILE_DEFAULTS, ROLE_LABEL, ROLE_CHIP, profile, visibleInbox, unreadBadgeCount, unreadForWill
-} from './state.js?v=8';
-import { getCtx, releaseCtx, clearSecrets, willScreen, lineScreen, editScreen, peopleScreen, logScreen, imAlive } from './will.js?v=8';
+} from './state.js?v=9';
+import { getCtx, releaseCtx, clearSecrets, willScreen, lineScreen, editScreen, peopleScreen, logScreen, imAlive } from './will.js?v=9';
 
 window.__wkReady = true;
 applyTheme(DEFAULT_THEME);

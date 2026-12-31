@@ -1,17 +1,18 @@
 import {
   db, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, query, orderBy, limit,
   onSnapshot, writeBatch, serverTimestamp, increment
-} from './fb.js?v=8';
+} from './fb.js?v=9';
 import {
   h, icon, chip, go, toast, toastError, busy, openSheet, confirmSheet, askPassword, passwordField,
   fmtTime, fmtDate, toMillis, topBar, loadingView, messageCard, noAccessView, emptyState, friendlyError, cancelledError
-} from './ui.js?v=8';
-import { encryptPayload, decryptPayload } from './crypto.js?v=8';
-import { decodeCsvBytes, planImport, MAX_FILE_BYTES } from './csv.js?v=8';
+} from './ui.js?v=9';
+import { encryptPayload, decryptPayload } from './crypto.js?v=9';
+import { decodeCsvBytes, planImport, MAX_FILE_BYTES } from './csv.js?v=9';
+import { canPickContact, extractContact } from './contact-pick.js?v=9';
 import {
   session, onLeave, cleanEmail, firstName, plural, commitOps, BATCH, refreshApproval, notify, notifyMany, logAction,
   ROLE_LABEL, ROLE_CHIP
-} from './state.js?v=8';
+} from './state.js?v=9';
 
 const TABS = ['instructions', 'settlements', 'suggestions'];
 const TAB_LABEL = { instructions: 'Instructions', settlements: 'Settlements', suggestions: 'Suggestions' };
@@ -1343,7 +1344,7 @@ function importSheet(c) {
         step('Save as "CSV UTF-8 (Comma delimited)".'),
         step('Choose the file here.')),
       h('p', { class: 'note' }, 'To hide lines, import them first, then use Select → Hide.'),
-      h('a', { class: 'btn btn-secondary', href: 'import-template.csv?v=8', download: 'import-template.csv' }, 'Download template'),
+      h('a', { class: 'btn btn-secondary', href: 'import-template.csv?v=9', download: 'import-template.csv' }, 'Download template'),
       h('label', { class: 'field' }, h('span', { class: 'label' }, 'CSV file'), file),
       err,
       preview,
@@ -1554,6 +1555,7 @@ function buildEditForm(c, line, vals, tabParam, backHash, base) {
     field('Line text', text),
     field('Contact name', cName),
     field('Contact number', cNum),
+    canPickContact() ? contactPickButton(cName, cNum) : null,
     field('Assign to', assign),
     field('Status', status),
     err,
@@ -1604,6 +1606,49 @@ function buildEditForm(c, line, vals, tabParam, backHash, base) {
     wrap.append(h('div', { class: 'btn-row center' }, delBtn));
   }
   return wrap;
+}
+
+// Only rendered where the Contact Picker API exists (see canPickContact). Reads one contact's name and phone numbers.
+function contactPickButton(cName, cNum) {
+  const btn = h('button', { class: 'btn btn-secondary', type: 'button' }, icon('person'), 'Pick from contacts');
+  let picking = false;
+  const fill = (name, num) => {
+    const changed = [];
+    if (name && cName.value !== name) { cName.value = name; changed.push(cName); }
+    if (num != null && cNum.value !== num) { cNum.value = num; changed.push(cNum); }
+    changed.forEach((el) => el.dispatchEvent(new Event('input', { bubbles: true })));
+  };
+  btn.addEventListener('click', async () => {
+    if (picking) return;
+    picking = true;
+    btn.disabled = true;
+    let picked = null;
+    try {
+      // select() needs the tap's user activation, so nothing is awaited before it.
+      picked = extractContact(await navigator.contacts.select(['name', 'tel'], { multiple: false }));
+    } catch (e) {
+      console.warn(e);
+      toast("Couldn't open your contacts. Type the contact instead.", 'error');
+      return;
+    } finally {
+      picking = false;
+      btn.disabled = false;
+    }
+    if (!picked || !btn.isConnected) return;
+    const { name, numbers } = picked;
+    if (!numbers.length) {
+      if (name) fill(name, null);
+      toast('This contact has no phone number.');
+    } else if (numbers.length === 1) {
+      fill(name, numbers[0]);
+    } else {
+      openSheet('Choose a number', (close) => h('div', { class: 'stack' },
+        name ? h('p', { class: 'sheet-text' }, name) : null,
+        numbers.map((n) => h('button', { class: 'btn btn-secondary', type: 'button', onClick: () => { fill(name, n); close(); } }, n)),
+        h('div', { class: 'sheet-actions' }, h('button', { class: 'btn btn-ghost', type: 'button', onClick: close }, 'Cancel'))));
+    }
+  });
+  return btn;
 }
 
 /* =====================================================================
