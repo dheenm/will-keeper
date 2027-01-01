@@ -597,6 +597,12 @@ a { color: var(--link); }
 .line-card { display: flex; gap: 12px; cursor: pointer; transition: background .15s; }
 .line-card:hover { background: var(--row-hover); }
 .line-card.selected { background: var(--row-unread); box-shadow: inset 3px 0 0 var(--accent); }
+/* "I owe" settlements: a red bar down the left edge; when also selected, a thin gap then the accent bar */
+.line-card.owe { box-shadow: inset 4px 0 0 var(--tag-owe); }
+.list > .line-card.owe { padding-left: 16px; }
+.line-card.owe.selected { box-shadow: inset 4px 0 0 var(--tag-owe), inset 6px 0 0 var(--row-unread), inset 9px 0 0 var(--accent); }
+.line-card.owe:focus-visible { box-shadow: inset 4px 0 0 var(--tag-owe), var(--focus); }
+.line-card.owe.selected:focus-visible { box-shadow: inset 4px 0 0 var(--tag-owe), inset 6px 0 0 var(--row-unread), inset 9px 0 0 var(--accent), var(--focus); }
 .line-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .line-card .line-main { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 14px; row-gap: 6px; align-items: start; }
 .line-card .line-main > * { grid-column: 1; }

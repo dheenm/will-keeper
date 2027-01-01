@@ -62,3 +62,11 @@ export function activeChoices(filters, tab) {
   });
   return out;
 }
+
+// Stable partition: items where isOwe(item) is true first, then the rest; both keep their order.
+export function oweFirst(items, isOwe) {
+  const owe = [];
+  const rest = [];
+  items.forEach((x) => (isOwe(x) ? owe : rest).push(x));
+  return owe.concat(rest);
+}

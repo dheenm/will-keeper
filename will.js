@@ -1,20 +1,20 @@
 import {
   db, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, query, orderBy, limit,
   onSnapshot, writeBatch, serverTimestamp, increment
-} from './fb.js?v=13';
+} from './fb.js?v=14';
 import {
   h, icon, chip, go, toast, toastError, busy, openSheet, confirmSheet, askPassword, passwordField,
   fmtTime, fmtDate, toMillis, topBar, loadingView, messageCard, noAccessView, emptyState, friendlyError, cancelledError
-} from './ui.js?v=13';
-import { encryptPayload, decryptPayload } from './crypto.js?v=13';
-import { decodeCsvBytes, planImport, MAX_FILE_BYTES } from './csv.js?v=13';
-import { canPickContact, extractContact } from './contact-pick.js?v=13';
-import { lineHeading } from './linetext.js?v=13';
-import { TAG_VALUES, TAG_LABEL, emptyFilters, clearFilters, groupsFor, lineFacts, matchesFilters, countOptions, activeChoices } from './linefilter.js?v=13';
+} from './ui.js?v=14';
+import { encryptPayload, decryptPayload } from './crypto.js?v=14';
+import { decodeCsvBytes, planImport, MAX_FILE_BYTES } from './csv.js?v=14';
+import { canPickContact, extractContact } from './contact-pick.js?v=14';
+import { lineHeading } from './linetext.js?v=14';
+import { TAG_VALUES, TAG_LABEL, emptyFilters, clearFilters, groupsFor, lineFacts, matchesFilters, countOptions, activeChoices, oweFirst } from './linefilter.js?v=14';
 import {
   session, onLeave, cleanEmail, firstName, plural, commitOps, BATCH, refreshApproval, notify, notifyMany, logAction,
   ROLE_LABEL, ROLE_CHIP
-} from './state.js?v=13';
+} from './state.js?v=14';
 
 const TABS = ['instructions', 'settlements', 'suggestions'];
 const TAB_LABEL = { instructions: 'Instructions', settlements: 'Settlements', suggestions: 'Suggestions' };
@@ -348,7 +348,7 @@ class WillCtx {
   assignCat(v) {
     if (v.assignState !== 'public' && v.assignState !== 'open') return 'unknown';
     if (v.assigneeEmail && v.assigneeEmail === session.myEmail) return 'me';
-    if (!v.assigneeEmail && !v.assigneeName) return v.assignState === 'public' ? 'none' : 'unknown';
+    if (!v.assigneeEmail && !v.assigneeName) return 'none';
     return 'others';
   }
 
@@ -1051,6 +1051,10 @@ function statusChip(line) {
 // The whole line is hidden from this viewer (not yet revealed, or not theirs to see).
 function isLocked(v) { return !!(v.parts.line && v.textState !== 'open'); }
 
+// A settlement this viewer can see is tagged "I owe". Never true while the line is locked to them, so neither the red bar
+// nor the line's place in the list can give away a hidden tag.
+function iOwe(line, v) { return line.tab === 'settlements' && !isLocked(v) && v.direction === 'owe'; }
+
 // Status is not shown here: list rows show only the assignee, and the full view has its own Status card at the end.
 // Mandatory/Optional comes from the public line; the tag comes from the viewer's view and never shows while the line is locked.
 function metaChips(line, v) {
@@ -1102,7 +1106,7 @@ function lineCard(c, line) {
     } else go(`#/will/${c.w}/line/${line.id}`);
   };
   const card = h('div', {
-    class: 'card line-card' + (selected ? ' selected' : ''),
+    class: 'card line-card' + (iOwe(line, v) ? ' owe' : '') + (selected ? ' selected' : ''),
     tabindex: '0',
     role: sel ? 'checkbox' : 'link',
     'aria-checked': sel ? String(selected) : null,
@@ -1232,7 +1236,9 @@ function buildWill(c, tab) {
     none.append(h('button', { class: 'btn btn-secondary', type: 'button', onClick: clearAll }, 'Clear filter'));
     page.append(none);
   } else {
-    page.append(h('div', { class: 'list' }, shown.map((l) => lineCard(c, l))));
+    // Settlements: lines the viewer can see they owe come first (Done ones too); each group keeps its order.
+    const listed = tab === 'settlements' ? oweFirst(shown, (l) => iOwe(l, c.viewOf(l))) : shown;
+    page.append(h('div', { class: 'list' }, listed.map((l) => lineCard(c, l))));
   }
 
   if (c.canWrite && !c.ui.selecting) {
@@ -1520,7 +1526,7 @@ function importSheet(c) {
         step('Save as "CSV UTF-8 (Comma delimited)".'),
         step('Choose the file here.')),
       h('p', { class: 'note' }, 'To hide lines, import them first, then use Select → Hide.'),
-      h('a', { class: 'btn btn-secondary', href: 'import-template.csv?v=13', download: 'import-template.csv' }, 'Download template'),
+      h('a', { class: 'btn btn-secondary', href: 'import-template.csv?v=14', download: 'import-template.csv' }, 'Download template'),
       h('label', { class: 'field' }, h('span', { class: 'label' }, 'CSV file'), file),
       err,
       preview,
