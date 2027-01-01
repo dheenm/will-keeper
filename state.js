@@ -1,5 +1,5 @@
-import { db, doc, getDoc, setDoc, collection, writeBatch, serverTimestamp } from './fb.js?v=12';
-import { dayKey, toMillis } from './ui.js?v=12';
+import { db, doc, getDoc, setDoc, collection, writeBatch, serverTimestamp } from './fb.js?v=13';
+import { dayKey, toMillis } from './ui.js?v=13';
 
 export const session = {
   user: null,
@@ -20,7 +20,7 @@ export const session = {
 export const ADMIN_EMAILS = ['dheenjaabir@gmail.com', 'chatmealways@gmail.com'];
 
 // Shown in the app; must equal the ?v= number in index.html and every import.
-export const APP_VERSION = 12;
+export const APP_VERSION = 13;
 export const APP_DATE = '1 Jan 2027';
 
 /* ---------- themes ---------- */

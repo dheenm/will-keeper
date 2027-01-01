@@ -1,19 +1,20 @@
 import {
   db, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, query, orderBy, limit,
   onSnapshot, writeBatch, serverTimestamp, increment
-} from './fb.js?v=12';
+} from './fb.js?v=13';
 import {
   h, icon, chip, go, toast, toastError, busy, openSheet, confirmSheet, askPassword, passwordField,
   fmtTime, fmtDate, toMillis, topBar, loadingView, messageCard, noAccessView, emptyState, friendlyError, cancelledError
-} from './ui.js?v=12';
-import { encryptPayload, decryptPayload } from './crypto.js?v=12';
-import { decodeCsvBytes, planImport, MAX_FILE_BYTES } from './csv.js?v=12';
-import { canPickContact, extractContact } from './contact-pick.js?v=12';
-import { lineHeading } from './linetext.js?v=12';
+} from './ui.js?v=13';
+import { encryptPayload, decryptPayload } from './crypto.js?v=13';
+import { decodeCsvBytes, planImport, MAX_FILE_BYTES } from './csv.js?v=13';
+import { canPickContact, extractContact } from './contact-pick.js?v=13';
+import { lineHeading } from './linetext.js?v=13';
+import { TAG_VALUES, TAG_LABEL, emptyFilters, clearFilters, groupsFor, lineFacts, matchesFilters, countOptions, activeChoices } from './linefilter.js?v=13';
 import {
   session, onLeave, cleanEmail, firstName, plural, commitOps, BATCH, refreshApproval, notify, notifyMany, logAction,
   ROLE_LABEL, ROLE_CHIP
-} from './state.js?v=12';
+} from './state.js?v=13';
 
 const TABS = ['instructions', 'settlements', 'suggestions'];
 const TAB_LABEL = { instructions: 'Instructions', settlements: 'Settlements', suggestions: 'Suggestions' };
@@ -27,6 +28,7 @@ const MODE_INFO = {
 };
 const STATUS_LABEL = { not_started: 'Not started', in_progress: 'In progress', done: 'Done' };
 const STATUS_CHIP = { not_started: 'chip-ns', in_progress: 'chip-ip', done: 'chip-done' };
+const TAG_CHIP = { owe: 'chip-owe', owed: 'chip-owed', return: 'chip-return' };
 const NEEDED = 3;
 const LOAD_ERR = "Couldn't load the hidden parts of this line. Check your connection and try again.";
 const STALE_ERR = 'This line was changed by someone else. Please reopen it.';
@@ -43,7 +45,7 @@ function payloadFor(p, v) {
   if (p === 'line') {
     return {
       title: v.title || '', text: v.text || '', contactName: v.contactName || '', contactNumber: v.contactNumber || '',
-      assigneeEmail: v.assigneeEmail || '', assigneeName: v.assigneeName || ''
+      assigneeEmail: v.assigneeEmail || '', assigneeName: v.assigneeName || '', direction: v.direction || ''
     };
   }
   if (p === 'contact') return { contactName: v.contactName || '', contactNumber: v.contactNumber || '' };
@@ -56,6 +58,11 @@ function publicFields(v, hidden) {
   if (hidden.contact) { f.contactName = ''; f.contactNumber = ''; }
   if (hidden.assignment) { f.assigneeEmail = ''; f.assigneeName = ''; }
   return f;
+}
+
+// The settlement tag ('' = none); other tabs never carry one.
+function tagFor(tab, direction) {
+  return tab === 'settlements' && TAG_VALUES.includes(direction) ? direction : '';
 }
 
 function hiddenParts(line) {
@@ -97,7 +104,7 @@ class WillCtx {
     this.parts = new Map();
     this.unsubs = [];
     this.listeners = new Set();
-    this.ui = { filter: 'all', selecting: false, selected: new Set(), expanded: new Set() };
+    this.ui = { filters: emptyFilters(), selecting: false, selected: new Set(), expanded: new Set() };
     this.unlockTried = false;
     this.approvalFailed = false;
     this.touched = false;
@@ -323,14 +330,14 @@ class WillCtx {
     const v = {
       parts,
       title: line.title || '', text: line.text || '', contactName: line.contactName || '', contactNumber: line.contactNumber || '',
-      assigneeEmail: line.assigneeEmail || '', assigneeName: line.assigneeName || '',
+      assigneeEmail: line.assigneeEmail || '', assigneeName: line.assigneeName || '', direction: line.direction || '',
       textState: 'public', contactState: 'public', assignState: 'public'
     };
     const apply = (pv, keys, states) => {
       if (pv.payload) keys.forEach((k) => { v[k] = pv.payload[k] || ''; });
       states.forEach((s) => { v[s] = pv.state; });
     };
-    if (parts.line) apply(parts.line, ['title', 'text', 'contactName', 'contactNumber', 'assigneeEmail', 'assigneeName'], ['textState', 'contactState', 'assignState']);
+    if (parts.line) apply(parts.line, ['title', 'text', 'contactName', 'contactNumber', 'assigneeEmail', 'assigneeName', 'direction'], ['textState', 'contactState', 'assignState']);
     else {
       if (parts.contact) apply(parts.contact, ['contactName', 'contactNumber'], ['contactState']);
       if (parts.assignment) apply(parts.assignment, ['assigneeEmail', 'assigneeName'], ['assignState']);
@@ -391,7 +398,7 @@ class WillCtx {
     const kind = form.tab === 'settlements' ? (form.kind || 'mandatory') : '';
     return {
       tab: form.tab, kind, order,
-      ...payloadFor('line', form),
+      ...payloadFor('line', { ...form, direction: tagFor(form.tab, form.direction) }),
       status: form.status,
       statusByName: session.myName, statusByEmail: session.myEmail, statusAt: serverTimestamp(),
       hidden: {},
@@ -490,7 +497,8 @@ class WillCtx {
     return parts.filter((p) => H[p] === 'password').map((p) => ({ line, part: p, enc: e.data[p] && e.data[p].secret && e.data[p].secret.enc }));
   }
 
-  async afterEdit(verb, lineId) {
+  // quiet: stamp and log only, no notifications.
+  async afterEdit(verb, lineId, quiet = false) {
     try {
       await updateDoc(this.willRef(), {
         lastEditedByName: session.myName,
@@ -500,7 +508,7 @@ class WillCtx {
       });
     } catch (e) { console.warn(e); }
     if (this.role === 'cowill') logAction(this.w, 'edited', lineId || '', `${verb[0].toUpperCase()}${verb.slice(1)}`);
-    notifyMany(this.everyoneExceptMe(), this.notifyData('change', (to) => `${session.myName} ${verb} in ${this.willNameFor(to)}.`, lineId));
+    if (!quiet) notifyMany(this.everyoneExceptMe(), this.notifyData('change', (to) => `${session.myName} ${verb} in ${this.willNameFor(to)}.`, lineId));
   }
 
   async applyHide(lines, choice, mode, password, visibleTo) {
@@ -610,9 +618,54 @@ class WillCtx {
     return { done, skipped };
   }
 
-  // form: { tab, kind, title, text, contactName, contactNumber, assigneeEmail, assigneeName, status }
+  // Settlements only. A wholly hidden line keeps its tag in the hidden 'line' payload; cancelling the password skips those lines.
+  async applyTag(lines, direction) {
+    const dir = tagFor('settlements', direction);
+    const targets = lines.filter((l) => l.tab === 'settlements');
+    const entries = await Promise.all(targets.map((l) => this.loadedEntry(l)));
+    targets.forEach((line, i) => this.assertLoaded(line, entries[i]));
+    const items = [];
+    targets.forEach((line, i) => { if ((line.hidden || {}).line) items.push(...this.pwItems(line, entries[i], ['line'])); });
+    let gate = null;
+    if (items.length) {
+      try {
+        gate = await this.unlockParts(items, 'Some of these lines are protected with a password. Enter it to change their tag, or Cancel to skip them.');
+      } catch (e) {
+        if (!e || !e.cancelled) throw e;
+        // Cancel skips only lines that still needed a password; ones already unlocked this session (cached) keep going.
+        const okKeys = new Set(items.map((it) => pk(this.w, it.line.id, it.part)).filter((k) => pwCache.has(k)));
+        gate = { has: (l, p) => okKeys.has(pk(this.w, l, p)) };
+      }
+    }
+    const ops = [];
+    let done = 0;
+    let skipped = 0;
+    for (let i = 0; i < targets.length; i++) {
+      const line = targets[i];
+      const H = line.hidden || {};
+      if (H.line) {
+        if (H.line === 'password' && (!gate || !gate.has(line.id, 'line'))) { skipped++; continue; }
+        const v = await this.fullValues(line);
+        v.direction = dir;
+        const d = entries[i].data.line || {};
+        ops.push(...await this.partOps(line.id, 'line', H.line, payloadFor('line', v), {
+          password: pwCache.get(pk(this.w, line.id, 'line')),
+          visibleTo: (d.secret && d.secret.visibleTo) || []
+        }));
+        ops.push({ t: 'update', g: line.id, ref: this.lineRef(line.id), data: { ...publicFields(v, H), ...this.stamp() } });
+      } else {
+        ops.push({ t: 'update', g: line.id, ref: this.lineRef(line.id), data: { direction: dir, ...this.stamp() } });
+      }
+      done++;
+    }
+    if (ops.length) await this.commit(ops);
+    return { done, skipped };
+  }
+
+  // form: { tab, kind, direction, title, text, contactName, contactNumber, assigneeEmail, assigneeName, status }
   // base: { hidden, updatedAt (ms) } of the line as it was when the form loaded.
-  async saveLine(line, form, base) {
+  async saveLine(line, input, base) {
+    const form = { ...input, direction: tagFor(input.tab, input.direction) };
     const kind = form.tab === 'settlements' ? (form.kind || 'mandatory') : '';
     if (!line) {
       const ref = doc(collection(db, 'wills', this.w, 'lines'));
@@ -943,13 +996,18 @@ function assignRow(c, line, v) {
   return h('div', { class: 'row' }, icon('person'), inlineHidden(c, line, 'assignment', v.parts.assignment, v.assigneeName));
 }
 
-// compact: list rows show a one-line "Hidden · Tap to reveal" instead of the blurred preview.
+// compact: list rows show a one-line "Tap to reveal" (or a short hint) instead of the blurred preview.
 function wholeHidden(c, line, v, pv, compact) {
   if (pv.state === 'loading') return h('div', { class: 'hidden-block' }, h('span', { class: 'muted' }, 'Loading…'));
   if (pv.state === 'missing') return h('div', { class: 'hidden-block' }, icon('lock'), h('span', { class: 'muted' }, 'Hidden value unavailable'));
   if (pv.state === 'error') return h('div', { class: 'hidden-block' }, icon('lock'), h('span', { class: 'muted' }, "Couldn't load this hidden line — retrying…"));
+  // List rows already say "Hidden" on the right (lineCard), so the left side keeps only the action or hint.
   if (pv.state === 'tap' && compact) {
-    return h('button', { class: 'hidden-row', type: 'button', onClick: stop(() => c.reveal(line, 'line')) }, icon('lock'), h('span', {}, 'Hidden · Tap to reveal'));
+    return h('button', { class: 'hidden-row', type: 'button', onClick: stop(() => c.reveal(line, 'line')) }, icon('eye'), h('span', {}, 'Tap to reveal'));
+  }
+  if (compact && pv.state !== 'password') {
+    const hint = pv.mode === 'after' ? 'Unlocks after passing' : pv.mode === 'only' ? 'Only for chosen people' : 'Not visible to you';
+    return h('div', { class: 'hidden-block' }, icon(pv.mode === 'after' ? 'hourglass' : pv.mode === 'only' ? 'people' : 'lock'), h('span', { class: 'muted' }, hint));
   }
   if (pv.state === 'tap') {
     return h('div', { class: 'blur-wrap' },
@@ -990,10 +1048,16 @@ function statusChip(line) {
   return chip(STATUS_LABEL[line.status] || 'Not started', STATUS_CHIP[line.status] || 'chip-ns');
 }
 
+// The whole line is hidden from this viewer (not yet revealed, or not theirs to see).
+function isLocked(v) { return !!(v.parts.line && v.textState !== 'open'); }
+
 // Status is not shown here: list rows show only the assignee, and the full view has its own Status card at the end.
-function metaChips(line) {
+// Mandatory/Optional comes from the public line; the tag comes from the viewer's view and never shows while the line is locked.
+function metaChips(line, v) {
+  const tag = line.tab === 'settlements' && !isLocked(v) ? tagFor(line.tab, v.direction) : '';
   const kids = [
     line.tab === 'settlements' && line.kind ? chip(line.kind === 'mandatory' ? 'Mandatory' : 'Optional', line.kind === 'mandatory' ? 'chip-mand' : 'chip-opt') : null,
+    tag ? chip(TAG_LABEL[tag], TAG_CHIP[tag]) : null,
     line.commentCount > 0 ? h('span', { class: 'comment-count', 'aria-label': plural(line.commentCount, 'comment') }, icon('comment'), String(line.commentCount)) : null
   ].filter(Boolean);
   return kids.length ? h('div', { class: 'chips meta' }, kids) : null;
@@ -1029,7 +1093,7 @@ function lineCard(c, line) {
   const sel = c.ui.selecting;
   const selected = c.ui.selected.has(line.id);
   // No arrow while the whole line is hidden from this viewer, so expanding can never show more than the row does.
-  const locked = !!(v.parts.line && v.textState !== 'open');
+  const locked = isLocked(v);
   const open = !locked && c.ui.expanded.has(line.id);
   const onActivate = () => {
     if (c.ui.selecting) {
@@ -1046,8 +1110,9 @@ function lineCard(c, line) {
     onKeydown: (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === card) { e.preventDefault(); onActivate(); } }
   },
   sel ? h('span', { class: 'sel-box' + (selected ? ' on' : ''), 'aria-hidden': 'true' }, selected ? icon('check') : null) : null,
-  h('div', { class: 'line-main' }, lineBody(c, line, v, false, open), metaChips(line), hiddenChips(c, line, v)),
-  locked ? null : h('button', {
+  h('div', { class: 'line-main' }, lineBody(c, line, v, false, open), metaChips(line, v), hiddenChips(c, line, v)),
+  // Where other rows have the arrow: a lock saying Hidden when the whole line is hidden from this viewer (not a button).
+  locked ? (c.canEdit ? null : h('span', { class: 'row-lock', role: 'img', 'aria-label': 'Hidden line' }, icon('lock'), h('span', { 'aria-hidden': 'true' }, 'Hidden'))) : h('button', {
     class: 'row-toggle', type: 'button', 'aria-expanded': String(open), 'aria-label': open ? 'Hide details' : 'Show details',
     onClick: (e) => {
       e.stopPropagation();
@@ -1145,24 +1210,27 @@ function buildWill(c, tab) {
   if (actions.length) page.append(h('div', { class: 'action-row' }, actions));
   page.append(...bannerBlock(c));
 
-  const tabLines = c.lines.filter((l) => (TABS.includes(l.tab) ? l.tab : 'instructions') === tab);
-  const cats = tabLines.map((l) => c.assignCat(c.viewOf(l)));
-  const counts = { all: tabLines.length, me: 0, none: 0, others: 0 };
-  cats.forEach((k) => { if (counts[k] !== undefined) counts[k]++; });
-  const filters = [['all', 'All'], ['me', 'For me'], ['none', 'Unassigned'], ['others', 'For others']];
-  page.append(h('div', { class: 'filters', role: 'group', 'aria-label': 'Filter lines' },
-    filters.map(([k, label]) => h('button', {
-      class: 'filter-chip' + (c.ui.filter === k ? ' active' : ''), type: 'button', 'aria-pressed': String(c.ui.filter === k),
-      onClick: () => { c.ui.filter = k; c.emit(); }
-    }, `${label} `, h('span', { class: 'count' }, String(counts[k]))))));
+  const tabLines = linesOf(c, tab);
+  const active = activeChoices(c.ui.filters, tab);
+  const clearAll = () => { clearFilters(c.ui.filters); c.emit(); };
+  page.append(h('div', { class: 'filter-bar', role: 'group', 'aria-label': 'Filter lines' },
+    h('button', { class: 'filter-btn', type: 'button', 'aria-haspopup': 'dialog', onClick: () => filterSheet(c, tab) },
+      icon('filter'), active.length ? `Filter · ${active.length}` : 'Filter'),
+    active.map((a) => h('button', {
+      class: 'filter-tag', type: 'button', 'aria-label': `Remove filter ${a.label}`,
+      onClick: () => { c.ui.filters[a.group].delete(a.value); c.emit(); }
+    }, h('span', {}, a.label), h('span', { class: 'x', 'aria-hidden': 'true' }, '×'))),
+    active.length ? h('button', { class: 'link-btn', type: 'button', onClick: clearAll }, 'Clear') : null));
 
-  const shown = tabLines.filter((l, i) => c.ui.filter === 'all' || cats[i] === c.ui.filter);
+  const shown = tabLines.filter((l) => matchesFilters(factsOf(c, l), c.ui.filters, tab));
   if (!tabLines.length) {
     page.append(emptyState(
       c.canWrite ? `No lines yet. Tap + to add your first ${tab === 'instructions' ? 'instruction' : tab === 'settlements' ? 'settlement' : 'suggestion'}.` : 'Nothing here yet.',
       tab === 'settlements' ? 'Settlements are debts, payments or things to close — mark each one mandatory or optional.' : null));
   } else if (!shown.length) {
-    page.append(emptyState('No lines match this filter.'));
+    const none = emptyState('No lines match this filter.');
+    none.append(h('button', { class: 'btn btn-secondary', type: 'button', onClick: clearAll }, 'Clear filter'));
+    page.append(none);
   } else {
     page.append(h('div', { class: 'list' }, shown.map((l) => lineCard(c, l))));
   }
@@ -1180,6 +1248,7 @@ function buildWill(c, tab) {
         h('button', { class: 'btn btn-small btn-secondary', type: 'button', onClick: need((ls) => assignSheet(c, ls)) }, 'Assign'),
         h('button', { class: 'btn btn-small btn-secondary', type: 'button', onClick: need((ls) => hideSheet(c, ls)) }, 'Hide…'),
         h('button', { class: 'btn btn-small btn-secondary', type: 'button', onClick: need((ls) => doUnhide(c, ls)) }, 'Unhide'),
+        tab === 'settlements' ? h('button', { class: 'btn btn-small btn-secondary', type: 'button', onClick: need((ls) => tagSheet(c, ls)) }, 'Tag…') : null,
         h('button', { class: 'btn btn-small btn-ghost', type: 'button', onClick: () => { c.ui.selecting = false; c.ui.selected.clear(); c.emit(); } }, 'Cancel'))));
   }
   out.push(h('nav', { class: 'tabbar', 'aria-label': 'Will sections' },
@@ -1192,6 +1261,76 @@ function buildWill(c, tab) {
 }
 
 function endSelect(c) { c.ui.selecting = false; c.ui.selected.clear(); c.emit(); }
+
+function linesOf(c, tab) {
+  return c.lines.filter((l) => (TABS.includes(l.tab) ? l.tab : 'instructions') === tab);
+}
+
+// What this viewer knows about a line, for the filter (a wholly hidden line has no known tag or assignee).
+function factsOf(c, line) {
+  const v = c.viewOf(line);
+  return lineFacts({ locked: isLocked(v), direction: v.direction, kind: line.kind, status: line.status, assign: c.assignCat(v) });
+}
+
+// Changes apply live; the sheet follows the will's data while open.
+function filterSheet(c, tab) {
+  let off = null;
+  openSheet('Filter lines', (close) => {
+    const toggles = [];
+    const showBtn = h('button', { class: 'btn btn-primary', type: 'button', onClick: close });
+    const refresh = () => {
+      const facts = linesOf(c, tab).map((l) => factsOf(c, l));
+      const counts = countOptions(facts, tab);
+      toggles.forEach(({ b, g, k, n }) => {
+        b.setAttribute('aria-pressed', String(c.ui.filters[g].has(k)));
+        n.textContent = String(counts[g][k]);
+      });
+      showBtn.textContent = `Show ${plural(facts.filter((f) => matchesFilters(f, c.ui.filters, tab)).length, 'line')}`;
+    };
+    const groups = groupsFor(tab).map((g) => h('fieldset', { class: 'filter-group' }, h('legend', {}, g.label),
+      h('div', { class: 'chips wrap' }, g.options.map(([k, label]) => {
+        const n = h('span', { class: 'count' });
+        const b = h('button', { class: 'toggle-chip', type: 'button', 'aria-pressed': 'false', onClick: () => {
+          const s = c.ui.filters[g.key];
+          if (s.has(k)) s.delete(k); else s.add(k);
+          refresh();
+          c.emit();
+        } }, h('span', {}, label), n);
+        toggles.push({ b, g: g.key, k, n });
+        return b;
+      }))));
+    refresh();
+    off = c.on(refresh);
+    return h('div', { class: 'stack' }, groups,
+      h('div', { class: 'sheet-actions' },
+        h('button', { class: 'btn btn-ghost', type: 'button', onClick: () => { clearFilters(c.ui.filters); refresh(); c.emit(); } }, 'Clear all'),
+        showBtn));
+  }, { onClose: () => { if (off) off(); } });
+}
+
+function tagSheet(c, lines) {
+  openSheet(`Tag ${plural(lines.length, 'line')}`, (close) => {
+    const apply = async (btn, dir) => {
+      try {
+        const r = await busy(btn, 'Saving…', () => c.applyTag(lines, dir));
+        close();
+        endSelect(c);
+        let msg = !r.done ? 'Nothing was changed.' : dir ? `Tagged ${plural(r.done, 'line')}.` : `Removed the tag from ${plural(r.done, 'line')}.`;
+        if (r.skipped) msg += ` ${plural(r.skipped, 'line')} skipped — ${r.skipped === 1 ? 'it needs' : 'they need'} the password.`;
+        toast(msg);
+        if (r.done) c.afterEdit(`changed the tag of ${r.done === 1 ? 'a line' : r.done + ' lines'}`, r.done === 1 ? lines[0].id : '', true);
+      } catch (e) { toastError(e); }
+    };
+    const opt = (dir, label) => {
+      const b = h('button', { class: 'option', type: 'button' }, h('span', {}, label));
+      b.addEventListener('click', () => apply(b, dir));
+      return b;
+    };
+    return h('div', {},
+      h('div', { class: 'option-list' }, TAG_VALUES.map((d) => opt(d, TAG_LABEL[d])), opt('', 'Remove tag')),
+      h('div', { class: 'sheet-actions' }, h('button', { class: 'btn btn-ghost', type: 'button', onClick: close }, 'Cancel')));
+  });
+}
 
 function assignSheet(c, lines) {
   openSheet(`Assign ${plural(lines.length, 'line')}`, (close) => {
@@ -1381,7 +1520,7 @@ function importSheet(c) {
         step('Save as "CSV UTF-8 (Comma delimited)".'),
         step('Choose the file here.')),
       h('p', { class: 'note' }, 'To hide lines, import them first, then use Select → Hide.'),
-      h('a', { class: 'btn btn-secondary', href: 'import-template.csv?v=12', download: 'import-template.csv' }, 'Download template'),
+      h('a', { class: 'btn btn-secondary', href: 'import-template.csv?v=13', download: 'import-template.csv' }, 'Download template'),
       h('label', { class: 'field' }, h('span', { class: 'label' }, 'CSV file'), file),
       err,
       preview,
@@ -1428,7 +1567,7 @@ export function lineScreen(root, c, lineId) {
         return;
       }
       const v = c.viewOf(l);
-      const parts = [readOnlyBanner(c), h('div', { class: 'card line-detail' }, lineBody(c, l, v, true), metaChips(l), hiddenChips(c, l, v))];
+      const parts = [readOnlyBanner(c), h('div', { class: 'card line-detail' }, lineBody(c, l, v, true), metaChips(l, v), hiddenChips(c, l, v))];
       if (c.canWrite) {
         parts.push(h('div', { class: 'btn-row' }, h('button', { class: 'btn btn-secondary', type: 'button', onClick: () => go(`#/will/${c.w}/edit/${l.id}`) }, 'Edit line')));
       }
@@ -1566,10 +1705,15 @@ function buildEditForm(c, line, vals, tabParam, backHash, base) {
   const tabSeg = h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': 'Tab' });
   const kindSeg = h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': 'Type' });
   const kindField = h('div', { class: 'field' }, h('span', { class: 'label' }, 'Type'), kindSeg);
+  let direction = tagFor('settlements', vals.direction);
+  const tagSeg = h('div', { class: 'segmented wrap', role: 'radiogroup', 'aria-label': 'Tag' });
+  const tagField = h('div', { class: 'field' }, h('span', { class: 'label' }, 'Tag'), tagSeg);
   const drawSegs = () => {
     tabSeg.replaceChildren(...TABS.map((t) => h('button', { class: 'seg' + (t === tab ? ' active' : ''), type: 'button', role: 'radio', 'aria-checked': String(t === tab), onClick: () => { tab = t; drawSegs(); } }, TAB_LABEL[t])));
     kindSeg.replaceChildren(...[['mandatory', 'Mandatory'], ['optional', 'Optional']].map(([k, label]) => h('button', { class: 'seg' + (k === kind ? ' active' : ''), type: 'button', role: 'radio', 'aria-checked': String(k === kind), onClick: () => { kind = k; drawSegs(); } }, label)));
+    tagSeg.replaceChildren(...[['', 'None'], ...TAG_VALUES.map((d) => [d, TAG_LABEL[d]])].map(([d, label]) => h('button', { class: 'seg' + (d === direction ? ' active' : ''), type: 'button', role: 'radio', 'aria-checked': String(d === direction), onClick: () => { direction = d; drawSegs(); } }, label)));
     kindField.hidden = tab !== 'settlements';
+    tagField.hidden = tab !== 'settlements';
   };
   drawSegs();
 
@@ -1597,6 +1741,7 @@ function buildEditForm(c, line, vals, tabParam, backHash, base) {
     hiddenNote,
     h('div', { class: 'field' }, h('span', { class: 'label' }, 'Tab'), tabSeg),
     kindField,
+    tagField,
     field('Header', title),
     field('Description', text),
     field('Contact name', cName),
@@ -1617,7 +1762,7 @@ function buildEditForm(c, line, vals, tabParam, backHash, base) {
     if (!ti && !t) { err.textContent = 'Write a header or a description.'; title.focus(); return; }
     const person = people.find((p) => p.email === assign.value);
     const data = {
-      tab, kind,
+      tab, kind, direction,
       title: ti,
       text: t,
       contactName: cName.value.trim(),

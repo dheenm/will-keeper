@@ -33,6 +33,12 @@
   --hid-bg: #EEE5D6;
   --hid: #55493A;
   --hid-line: #D7C7AC;
+  --tag-owe-bg: #F5E1DC;
+  --tag-owe: #7E2F24;
+  --tag-owed-bg: #DFEEE2;
+  --tag-owed: #23583A;
+  --tag-return-bg: #DDE7F3;
+  --tag-return: #24466F;
   --input-bg: #FFFFFF;
   --row-hover: #F6F0E6;
   --row-unread: #F7EEDD;
@@ -91,6 +97,12 @@
   --hid-bg: #ECE1C9;
   --hid: #4F4330;
   --hid-line: #D6C29A;
+  --tag-owe-bg: #F5E1DC;
+  --tag-owe: #7E2F24;
+  --tag-owed-bg: #DFEEE2;
+  --tag-owed: #23583A;
+  --tag-return-bg: #DDE7F3;
+  --tag-return: #24466F;
   --input-bg: #FFFFFF;
   --row-hover: #F7EFDF;
   --row-unread: #F5EAD2;
@@ -149,6 +161,12 @@
   --hid-bg: #ECE4D2;
   --hid: #4A4636;
   --hid-line: #D5C7A8;
+  --tag-owe-bg: #F5E1DC;
+  --tag-owe: #7E2F24;
+  --tag-owed-bg: #DFEEE2;
+  --tag-owed: #23583A;
+  --tag-return-bg: #DDE7F3;
+  --tag-return: #24466F;
   --input-bg: #FFFFFF;
   --row-hover: #F3ECDD;
   --row-unread: #F1EAD8;
@@ -207,6 +225,12 @@
   --hid-bg: #2D3137;
   --hid: #C6CDD6;
   --hid-line: #454B53;
+  --tag-owe-bg: #43302D;
+  --tag-owe: #F2B8AE;
+  --tag-owed-bg: #26392D;
+  --tag-owed: #A9DDB8;
+  --tag-return-bg: #283446;
+  --tag-return: #AFCBEC;
   --input-bg: #1F2226;
   --row-hover: #2A2D32;
   --row-unread: #232A33;
@@ -265,6 +289,12 @@
   --hid-bg: #F0EEEE;
   --hid: #4A3F41;
   --hid-line: #DCD3D4;
+  --tag-owe-bg: #F5E1DC;
+  --tag-owe: #7E2F24;
+  --tag-owed-bg: #DFEEE2;
+  --tag-owed: #23583A;
+  --tag-return-bg: #DDE7F3;
+  --tag-return: #24466F;
   --input-bg: #FFFFFF;
   --row-hover: #FAFAF9;
   --row-unread: #F8F2F2;
@@ -323,6 +353,12 @@
   --hid-bg: #EFEDF6;
   --hid: #504C78;
   --hid-line: #CFCBE6;
+  --tag-owe-bg: #F5E1DC;
+  --tag-owe: #7E2F24;
+  --tag-owed-bg: #DFEEE2;
+  --tag-owed: #23583A;
+  --tag-return-bg: #DDE7F3;
+  --tag-return: #24466F;
   --input-bg: #FFFFFF;
   --row-hover: #FAFBFC;
   --row-unread: #F2F8F6;
@@ -505,6 +541,10 @@ a { color: var(--link); }
 .chip .ic { width: 14px; height: 14px; }
 .chip-ns, .chip-ip, .chip-done, .chip-mand, .chip-opt, .chip-neutral { background: var(--chip-bg); color: var(--chip-text); }
 .chip-hidden { background: var(--hid-bg); color: var(--hid); }
+/* settlement tags */
+.chip-owe { background: var(--tag-owe-bg); color: var(--tag-owe); }
+.chip-owed { background: var(--tag-owed-bg); color: var(--tag-owed); }
+.chip-return { background: var(--tag-return-bg); color: var(--tag-return); }
 /* line status as small text */
 .chips.meta .chip-ns, .chips.meta .chip-ip, .chips.meta .chip-done { background: transparent; padding: 0; font-size: 13px; }
 .chips.meta .chip-ns { color: var(--muted); }
@@ -532,6 +572,27 @@ a { color: var(--link); }
 .filter-chip.active { color: var(--text); border-bottom-color: var(--accent); }
 .filter-chip.active .count { color: var(--accent-text); }
 
+/* ---------- will filter: Filter button, removable choices, toggle chips in the sheet ---------- */
+.filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.filter-btn {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 6px 12px; border-radius: var(--radius);
+  border: 1px solid var(--line-strong); background: var(--card); color: var(--text); font-weight: 600; font-size: 14px; cursor: pointer;
+}
+.filter-btn .ic { width: 18px; height: 18px; color: var(--icon); }
+.filter-tag {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding: 4px 6px 4px 10px; border: 0; border-radius: var(--radius);
+  background: var(--chip-bg); color: var(--chip-text); font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap;
+}
+.filter-tag .x { font-size: 17px; line-height: 1; padding: 0 3px; }
+.filter-group .chips { gap: 8px; }
+.toggle-chip {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 6px 12px; border-radius: var(--radius);
+  border: 1px solid var(--line-strong); background: var(--card); color: var(--text); font-weight: 600; font-size: 14px; cursor: pointer; white-space: nowrap;
+}
+.toggle-chip .count { color: var(--muted); font-weight: 500; font-size: 12.5px; }
+.toggle-chip[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+.toggle-chip[aria-pressed="true"] .count { color: var(--on-primary); }
+
 /* ---------- will lines (hairline rows) ---------- */
 .line-card { display: flex; gap: 12px; cursor: pointer; transition: background .15s; }
 .line-card:hover { background: var(--row-hover); }
@@ -554,6 +615,11 @@ a { color: var(--link); }
 }
 .row-toggle:hover { background: var(--chip-bg); }
 .row-toggle .ic { width: 20px; height: 20px; }
+.row-lock {
+  flex: 0 0 auto; align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; min-height: 24px;
+  color: var(--muted); font-size: 13px; font-weight: 600; white-space: nowrap;
+}
+.row-lock .ic { width: 16px; height: 16px; color: var(--icon); }
 .sel-box {
   width: 24px; height: 24px; border-radius: 4px; border: 2px solid var(--line-strong); flex: 0 0 auto; margin-top: 2px;
   display: inline-flex; align-items: center; justify-content: center; color: var(--on-primary);
@@ -664,6 +730,8 @@ input.switch:checked::after { transform: translateX(18px); }
   font-weight: 600; font-size: 14px; color: var(--chip-text);
 }
 .seg.active { background: var(--card); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+.segmented.wrap { flex-wrap: wrap; }
+.segmented.wrap .seg { flex: 1 1 40%; padding: 0 12px; white-space: nowrap; }
 .person-chip {
   min-height: 40px; padding: 6px 14px; border-radius: var(--radius); border: 1px solid var(--line-strong); background: var(--card);
   color: var(--text); font-weight: 600; font-size: 14px; cursor: pointer;
